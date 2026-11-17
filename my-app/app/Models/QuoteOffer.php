@@ -17,6 +17,20 @@ class QuoteOffer extends Model
      */
     public const SOURCES = ['email', 'manual'];
 
+    /** null = photos chosen automatically; otherwise a manual override. */
+    public const PHOTO_SOURCES = ['tail', 'library'];
+
+    /**
+     * Catering on the flight (stored key => label). NULL = not chosen, and
+     * the quote PDF shows no catering pill. The PDF's own pill wording
+     * lives in QuoteRequestController::CATERING_PILLS.
+     */
+    public const CATERING_OPTIONS = [
+        'included' => 'Included',
+        'not_included' => 'Not included',
+        'snacks_drinks' => 'Snacks and drinks only',
+    ];
+
     protected $fillable = [
         'quote_request_id',
         'avinode_request_id',
@@ -24,6 +38,7 @@ class QuoteOffer extends Model
         'aircraft_type',
         'aircraft_registration',
         'offered_price',
+        'operator_price',
         'offered_currency',
         'year_of_make',
         'max_pax',
@@ -36,10 +51,14 @@ class QuoteOffer extends Model
         'final_price',
         'selected',
         'source',
+        'photo_source',
+        'photo_tail_id',
+        'catering',
     ];
 
     protected $casts = [
         'offered_price' => 'decimal:2',
+        'operator_price' => 'decimal:2',
         'commission_value' => 'decimal:2',
         'final_price' => 'decimal:2',
         'selected' => 'boolean',
@@ -53,6 +72,15 @@ class QuoteOffer extends Model
     public function tail(): BelongsTo
     {
         return $this->belongsTo(Tail::class);
+    }
+
+    /**
+     * The tail whose photos were picked by hand for this offer (see
+     * photo_source) — not the offer's own aircraft; that's tail().
+     */
+    public function photoTail(): BelongsTo
+    {
+        return $this->belongsTo(Tail::class, 'photo_tail_id');
     }
 
     /**
@@ -85,20 +113,26 @@ class QuoteOffer extends Model
     }
 
     /**
-     * offered_price plus commission, per the chosen commission type.
+     * operator_price plus commission, per the chosen commission type.
      * Returns null until both a type and a value are set — or if there's
-     * no price yet at all (a manual quote's auto-created reference offer
-     * starts with none; see forTail()). The PDF step (later) shows this
-     * as a single combined total — never labelled "commission" — so this
-     * is the one place the formula should live.
+     * no operator price yet at all (a manual quote's auto-created
+     * reference offer starts with none; see forTail()). Negative values
+     * are allowed (a discount below the operator's price).
+     *
+     * This is the forward direction only (commission -> price). When the
+     * user types the client Price instead, the controller stores that
+     * figure as given and the card derives the commission backwards, so
+     * rounding in a percentage never nudges the price they typed. The PDF
+     * shows final_price as a single combined total — never labelled
+     * "commission".
      */
     public function calculateFinalPrice(): ?string
     {
-        if ($this->offered_price === null || $this->commission_type === null || $this->commission_value === null) {
+        if ($this->operator_price === null || $this->commission_type === null || $this->commission_value === null) {
             return null;
         }
 
-        $price = (float) $this->offered_price;
+        $price = (float) $this->operator_price;
         $value = (float) $this->commission_value;
 
         $final = $this->commission_type === 'percentage'

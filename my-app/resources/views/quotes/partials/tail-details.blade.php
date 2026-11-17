@@ -10,7 +10,7 @@
     </div>
 @endif
 
-@if ($tail['seats'] !== null || $tail['cabin_summary'])
+@if ($tail['seats'] !== null || $tail['cabin_dimensions'])
     <div class="cabin-block">
         @if ($tail['seats'] !== null)
             <table class="detail-row">
@@ -20,13 +20,24 @@
                 </tr>
             </table>
         @endif
-        @if ($tail['cabin_summary'])
-            <table class="detail-row cabin-size-row">
-                <tr>
-                    <td class="detail-label-inline">Cabin size –</td>
-                    <td class="detail-value cabin-summary">{{ $tail['cabin_summary'] }}</td>
-                </tr>
-            </table>
+        @if ($tail['cabin_dimensions'])
+            {{-- Cabin dimensions as a compact stat row — a small gray label
+                 above each value, four across (Width / Height / Length /
+                 Baggage), matching the "Seats" figure's label style rather
+                 than the old dense "1.55m W × 1.50m H × …" run-on line.
+                 Inline-block cells so they sit one row wide in the full-width
+                 fallback and wrap to two rows in the narrower photo layout. --}}
+            <div class="cabin-size-row">
+                <div class="detail-label">Cabin size</div>
+                <div class="cabin-stats">
+                    @foreach ($tail['cabin_dimensions'] as $label => $value)
+                        <div class="cabin-stat">
+                            <div class="cabin-stat-label">{{ $label }}</div>
+                            <div class="detail-value cabin-stat-value">{{ $value }}</div>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
         @endif
     </div>
 @endif

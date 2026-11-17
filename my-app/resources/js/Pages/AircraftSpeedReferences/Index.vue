@@ -9,6 +9,7 @@ import SearchInput from '@/Components/SearchInput.vue';
 import SecondaryButton from '@/Components/SecondaryButton.vue';
 import SwipeableListItem from '@/Components/SwipeableListItem.vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { Plane } from 'lucide-vue-next';
 import { ref, watch } from 'vue';
 
 const props = defineProps({
@@ -39,6 +40,16 @@ watch(search, (value) => {
         );
     }, 300);
 });
+
+// "14.2 × 2.1 × 1.8 m" (length × width × height) — blank if none of the
+// three is on file.
+const cabinSize = (type) => {
+    const parts = [type.cabin_length_m, type.cabin_width_m, type.cabin_height_m];
+
+    return parts.every((part) => part === null || part === undefined)
+        ? '—'
+        : `${parts.map((part) => (part === null || part === undefined ? '?' : Number(part).toFixed(2))).join(' × ')} m`;
+};
 
 const confirmDeletion = (aircraftSpeedReference) => {
     aircraftSpeedReferencePendingDeletion.value = aircraftSpeedReference;
@@ -100,11 +111,21 @@ const deleteAircraftSpeedReference = () => {
                 <table class="min-w-full divide-y divide-gray-200">
                     <thead class="bg-gray-50">
                         <tr>
+                            <th scope="col" class="w-24 px-6 py-3"><span class="sr-only">Photo</span></th>
                             <th
                                 scope="col"
                                 class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500"
                             >
                                 Aircraft Type
+                            </th>
+                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+                                Cruise speed
+                            </th>
+                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+                                Seats
+                            </th>
+                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+                                Cabin (L × W × H)
                             </th>
                             <th scope="col" class="relative px-6 py-3">
                                 <span class="sr-only">Actions</span>
@@ -117,10 +138,31 @@ const deleteAircraftSpeedReference = () => {
                             :key="aircraftSpeedReference.id"
                             class="transition-colors duration-150 ease-in-out hover:bg-gray-50"
                         >
+                            <td class="px-6 py-3">
+                                <div class="flex h-12 w-[4.5rem] items-center justify-center overflow-hidden rounded-md bg-gray-100 text-gray-400">
+                                    <img
+                                        v-if="aircraftSpeedReference.photo_thumb_url"
+                                        :src="aircraftSpeedReference.photo_thumb_url"
+                                        :alt="`${aircraftSpeedReference.type_name} photo`"
+                                        loading="lazy"
+                                        class="h-full w-full object-cover"
+                                    />
+                                    <Plane v-else class="h-6 w-6" aria-hidden="true" />
+                                </div>
+                            </td>
                             <td
                                 class="whitespace-nowrap px-6 py-4 text-sm font-medium text-gray-900"
                             >
                                 {{ aircraftSpeedReference.type_name }}
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-600">
+                                {{ aircraftSpeedReference.cruise_speed_knots }} kt
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-600">
+                                {{ aircraftSpeedReference.seating_capacity || '—' }}
+                            </td>
+                            <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-600">
+                                {{ cabinSize(aircraftSpeedReference) }}
                             </td>
                             <td
                                 class="whitespace-nowrap px-6 py-4 text-right text-sm font-medium"
@@ -152,16 +194,36 @@ const deleteAircraftSpeedReference = () => {
                     :delete-label="`Delete ${aircraftSpeedReference.type_name}`"
                     @delete="confirmDeletion(aircraftSpeedReference)"
                 >
-                    <p class="text-sm font-medium text-gray-900">
-                        {{ aircraftSpeedReference.type_name }}
-                    </p>
+                    <div class="flex items-center gap-3">
+                        <div class="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded-md bg-gray-100 text-gray-400">
+                            <img
+                                v-if="aircraftSpeedReference.photo_thumb_url"
+                                :src="aircraftSpeedReference.photo_thumb_url"
+                                :alt="`${aircraftSpeedReference.type_name} photo`"
+                                loading="lazy"
+                                class="h-full w-full object-cover"
+                            />
+                            <Plane v-else class="h-7 w-7" aria-hidden="true" />
+                        </div>
 
-                    <div class="mt-4 flex justify-end text-sm font-medium">
+                        <div class="min-w-0">
+                            <p class="text-sm font-medium text-gray-900">
+                                {{ aircraftSpeedReference.type_name }}
+                            </p>
+                            <p class="mt-0.5 text-xs text-gray-500">
+                                {{ aircraftSpeedReference.cruise_speed_knots }} kt
+                                <span v-if="aircraftSpeedReference.seating_capacity"> · {{ aircraftSpeedReference.seating_capacity }} seats</span>
+                            </p>
+                            <p class="mt-0.5 text-xs text-gray-500">{{ cabinSize(aircraftSpeedReference) }}</p>
+                        </div>
+                    </div>
+
+                    <div class="mt-2 flex justify-end text-sm font-medium">
                         <Link
                             :href="route('aircraft-speed-references.edit', aircraftSpeedReference.id)"
-                            class="text-accent-600 hover:text-accent-700"
+                            class="inline-flex min-h-[44px] items-center px-3 text-accent-600 hover:text-accent-700"
                         >
-                            Edit
+                            Edit / photo
                         </Link>
                     </div>
                 </SwipeableListItem>

@@ -33,6 +33,7 @@ const form = useForm({
     wifi: false,
     bed: false,
     entertainment_system: false,
+    galley: false,
     pets_allowed: false,
     smoking_allowed: false,
     photo_1: null,

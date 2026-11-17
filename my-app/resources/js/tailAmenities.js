@@ -5,6 +5,7 @@ export const TAIL_AMENITIES = [
     ['wifi', 'WiFi'],
     ['bed', 'Bed / flat sleeping space'],
     ['entertainment_system', 'TV / entertainment system'],
+    ['galley', 'Galley'],
     ['pets_allowed', 'Pets allowed'],
     ['smoking_allowed', 'Smoking allowed'],
 ];

@@ -162,6 +162,7 @@ class TailController extends Controller
             'wifi' => ['boolean'],
             'bed' => ['boolean'],
             'entertainment_system' => ['boolean'],
+            'galley' => ['boolean'],
             'pets_allowed' => ['boolean'],
             'smoking_allowed' => ['boolean'],
             'photo_1' => ['nullable', 'image', 'max:5120'],

@@ -1,7 +1,7 @@
 <?php
-    $optionCount = count($offers);
     $legCount = count($itineraryLegs);
-    $formatAmount = fn (float $amount, string $currency) => number_format($amount, 2).' '.$currency;
+    // Client price as a whole number with a thousands comma: 39,000.
+    $wholeAmount = fn (float $amount) => number_format(round($amount), 0, '.', ',');
     $durationLabel = function (int $minutes) {
         return sprintf('%dh %02dm', intdiv($minutes, 60), $minutes % 60);
     };
@@ -9,6 +9,9 @@
     $logoData = is_file($logoPath)
         ? 'data:image/png;base64,' . base64_encode(file_get_contents($logoPath))
         : null;
+    // Date only, in Romanian local time (the app itself runs in UTC, which
+    // would print yesterday's date for a quote made just after midnight).
+    $generatedOn = now('Europe/Bucharest')->format('d M Y');
 ?>
 <!DOCTYPE html>
 <html>
@@ -19,7 +22,7 @@
         {{-- Shared with contracts/pdf.blade.php by design — same design
              system, so most of this is intentionally identical rather than
              reinvented. Only what's specific to a quotation's own content
-             (offer option boxes, photos, amenity/cabin chips) is new. --}}
+             (the aircraft cards) is new. --}}
         :root {
             /* Premier Sky brand accent, matched to the logo's wing color —
                same variable contracts/pdf.blade.php defines, needed here
@@ -28,12 +31,13 @@
             --accent-gold: #873F1E;
         }
 
+        /* Top margin = room for the fixed page header (logo + ref/date),
+           bottom margin = room for the one-line fixed footer + brand bar.
+           The same on every page, so content can never run under either.
+           Top = header's own 22px offset + its 40px height + ~41px of
+           breathing room before the content starts. */
         @page {
-            margin: 90px 45px 90px 45px;
-        }
-
-        @page :first {
-            margin: 30px 45px 90px 45px;
+            margin: 103px 45px 44px 45px;
         }
 
         body {
@@ -42,52 +46,113 @@
             color: #111827;
         }
 
+        /* Warm-grey page colour, full bleed. A background on body only
+           fills the content area in dompdf, so this fixed layer is stretched
+           over the whole sheet (out through the @page margins) and sent
+           behind everything with z-index -1. Repeats on every page. */
+        .page-bg {
+            position: fixed;
+            top: -103px;
+            left: -45px;
+            right: -45px;
+            bottom: -44px;
+            background-color: #F4F2EE;
+            z-index: -1;
+        }
+
         h1, h2, h3 {
             margin: 0;
             padding: 0;
             color: #111827;
         }
 
-        .footer {
+        /* --- Page header (repeats on every page) ---
+           position: fixed + a negative top places it inside the @page top
+           margin, so dompdf draws it on every page above the content. */
+        .page-header {
             position: fixed;
-            bottom: -80px;
+            /* -(top margin) + 22px: the header stays 22px below the page's
+               top edge however the margin changes; only content moves. */
+            top: -81px;
             left: 0;
             right: 0;
-            height: 56px;
-            padding-top: 16px;
-            border-top: 1px solid #d1d5db;
-            font-size: 7px;
-            line-height: 1.6;
-            color: #6b7280;
-            text-align: center;
+            height: 40px;
         }
 
-        .footer-legal-name {
-            font-weight: bold;
-            color: #4b5563;
-        }
-
-        .footer-contact-row {
-            margin-top: 6px;
-        }
-
-        table.header-row {
+        .page-header table {
             width: 100%;
             border-collapse: collapse;
-            border-bottom: 2px solid #111827;
-            margin-bottom: 20px;
         }
 
-        table.header-row td {
-            padding: 0 0 12px 0;
+        .page-header td {
+            padding: 0;
+            vertical-align: middle;
+        }
+
+        .page-header .logo-cell img {
+            /* Width only — logo.png is cropped tight to its artwork, so an
+               unset height keeps its proportions (setting both stretched it). */
+            width: 156px; /* ~34px tall at the logo's 891x195 ratio */
+        }
+
+        .page-header .meta-cell {
+            text-align: right;
+            white-space: nowrap;
+            font-size: 7.5px;
+            letter-spacing: 1.4px;
+            color: #6b7280;
+        }
+
+        .page-header .meta-label {
+            text-transform: uppercase;
+        }
+
+        .page-header .meta-ref {
+            color: #8A5E4B;
+            font-weight: bold;
+        }
+
+        .page-header .meta-gap {
+            padding-left: 18px;
+        }
+
+        /* --- Footer (repeats on every page): one small line + brand bar --- */
+        .footer-compact {
+            position: fixed;
+            bottom: -26px;
+            left: 0;
+            right: 0;
+            height: 14px;
+        }
+
+        .footer-compact table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        .footer-compact td {
+            padding: 0;
+            font-size: 8px;
+            line-height: 1.3;
+            color: #9ca3af;
             vertical-align: bottom;
         }
 
-        .header-row .meta-cell {
-            width: 40%;
+        .footer-compact .footer-page {
             text-align: right;
-            font-size: 9.5px;
-            color: #4b5563;
+            white-space: nowrap;
+            padding-left: 12px;
+        }
+
+        /* Thin brand bar flush with the bottom edge of every page,
+           spanning the full width (out through the side margins). */
+        .footer-bar {
+            position: fixed;
+            bottom: -44px;
+            left: -45px;
+            right: -45px;
+            height: 4px;
+            background-color: #A77A67;
         }
 
         .quotation-title {
@@ -95,19 +160,9 @@
             font-weight: bold;
             letter-spacing: 0.5px;
             color: #111827;
-        }
-
-        .header-row .logo-cell {
-            vertical-align: bottom;
-        }
-
-        .header-row .logo-cell img {
-            /* Only width is set here — logo.png is cropped tight to its
-               artwork (891x195), so height is left unset and scales
-               proportionally from that intrinsic ratio. A fixed height
-               alongside a fixed width previously stretched the logo. */
-            width: 185px;
-            margin-bottom: 70px;
+            padding-bottom: 10px;
+            margin-bottom: 18px;
+            border-bottom: 2px solid #111827;
         }
 
         .section {
@@ -127,6 +182,7 @@
         }
 
         .box {
+            background-color: #ffffff;
             border: 1px solid #e5e7eb;
             border-radius: 6px;
             padding: 8px 10px;
@@ -151,6 +207,7 @@
         table.specs {
             width: 100%;
             border-collapse: collapse;
+            background-color: #ffffff;
         }
 
         table.specs th, table.specs td {
@@ -184,217 +241,199 @@
             white-space: nowrap;
         }
 
-        .aircraft-model {
-            font-size: 10.5px;
-            font-weight: bold;
+        /* --- Aircraft cards: two per page, from page 2 on ---
+           Built only from tables (dompdf has no flexbox/grid). Every size
+           here in px; photo boxes must match PHOTO_BOXES in
+           QuoteRequestController, which pre-crops each photo to them. */
+        .card-page {
+            page-break-before: always;
         }
 
-        /* .price-amount (the div wrapping the price span, in
-           quotes.partials.price-block) intentionally has no rule here —
-           the price amount is an .aircraft-model span, so all its font
-           styling comes from that shared class instead. The div itself
-           still exists as a plain block-level wrapper, keeping the price
-           on its own line under .price-label. */
-
-        /* --- Offer options --- */
-
-        .offer-option {
-            margin-bottom: 10px;
-            /* Keep each option on one page as a unit — without this, a
-               box can split with its label stranded at the bottom of one
-               page and its photos/price pushed to the next. */
+        /* "OPTION 01" + its card travel together, never split by a page. */
+        .card-block {
             page-break-inside: avoid;
         }
 
-        .offer-option:last-child {
-            margin-bottom: 0;
+        .card-block + .card-block {
+            margin-top: 26px;
         }
 
-        /* Shared font/color for every card-level uppercase label —
-           "Option N" and "Total Price" — so they read as one family
-           rather than each being its own independently-set style.
-           .option-label / .price-label now only carry their own spacing
-           (margin-bottom differs since they sit in different positions
-           in the card). */
-        .card-label {
-            font-size: 8px;
+        .card {
+            background-color: #ffffff;
+            border: 1px solid #E7E2DA;
+            border-radius: 16px;
+            page-break-inside: avoid;
+        }
+
+        table.photos {
+            width: 701px;
+            border-collapse: collapse;
+        }
+
+        table.photos td {
+            padding: 0;
+        }
+
+        table.photos td.photo-gap {
+            width: 4px;
+            background-color: #ffffff;
+        }
+
+        table.photos img {
+            display: block;
+            height: 200px;
+        }
+
+        img.photo-left {
+            width: 418px;
+            border-top-left-radius: 15px;
+        }
+
+        img.photo-right {
+            width: 279px;
+            border-top-right-radius: 15px;
+        }
+
+        img.photo-full {
+            width: 701px;
+            border-top-left-radius: 15px;
+            border-top-right-radius: 15px;
+        }
+
+        .card-body {
+            padding: 16px 20px 18px 20px;
+        }
+
+        /* Sits above the card, on the page background. */
+        .option-number {
+            margin: 0 0 8px 2px;
+            font-size: 12px;
             font-weight: bold;
+            letter-spacing: 3px;
             text-transform: uppercase;
-            letter-spacing: 0.5px;
-            color: #434c60;
+            color: #8A5E4B;
         }
 
-        .option-label {
-            margin-bottom: 4px;
+        .aircraft-name {
+            margin-top: 0;
+            font-size: 19px;
+            font-weight: bold;
+            color: #1B2A4A;
         }
 
-        /* Left column: text details (type, amenities, seats, cabin line,
-           Total Price). Right column: the two photos, side by side. */
-        table.offer-columns {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 8px;
-        }
-
-        table.offer-columns td {
-            padding: 0;
-            vertical-align: top;
-        }
-
-        td.offer-text-col {
-            width: 48%;
-            padding-right: 16px;
-        }
-
-        td.offer-photos-col {
-            width: 52%;
-        }
-
-        /* Exterior/interior side by side rather than stacked — halves the
-           photo block's height so it doesn't tower over the text column. */
-        table.photo-row {
-            border-collapse: collapse;
-            width: 100%;
-        }
-
-        table.photo-row td.photo-cell {
-            padding: 0;
-        }
-
-        table.photo-row td.photo-gap {
-            width: 8px;
-        }
-
-        /* Every photo — exterior, interior, any option, any upload's
-           original dimensions — renders at this exact size. dompdf
-           doesn't support object-fit (kept here in case that ever
-           changes; harmless no-op today), so the actual crop-to-fit
-           happens server-side before the image is embedded — see
-           QuoteRequestController::croppedPhotoDataUri(). The text column
-           gave up width (56% → 48%) to let these grow — amenity badges
-           may now wrap onto a second line, which is the acceptable
-           trade-off for photos this size. */
-        .photo-row img {
-            display: block;
-            width: 177px;
-            height: 100px;
-            object-fit: cover;
-            border-radius: 7px;
-        }
-
-        /* "AMENITIES" title line — same font as .detail-label-inline (size,
-           weight, color, letter-spacing) but standing on its own line
-           above the badges row rather than inline before a value; the
-           badges wrap across multiple lines, so unlike Seats/Cabin size
-           there's no single value to sit inline with. */
-        .detail-label {
-            display: block;
-            font-weight: normal;
-            text-transform: uppercase;
-            letter-spacing: 0.4px;
-            font-size: 8px;
-            color: #6b7280;
-            margin-bottom: 7px;
-        }
-
-        .amenities {
-            margin-top: 6px;
-        }
-
-        /* Shared font-size/weight for every detail *value* below an
-           uppercase .detail-label / .detail-label-inline — amenity
-           badges, the Seats figure, and the Cabin size figure (baggage
-           included, same cell). Applied alongside each element's own
-           class (.amenity-badge, .cabin-seats, .cabin-summary) so those
-           keep their own color/background/spacing, but can't drift onto
-           a different size or weight from one another again. */
-        .detail-value {
+        .aircraft-category {
+            margin-top: 2px;
             font-size: 8.5px;
-            font-weight: normal;
-        }
-
-        .amenity-badge {
-            display: inline-block;
-            background-color: #f3f4f6;
-            color: #374151;
-            border-radius: 9px;
-            padding: 3px 8px;
-            margin: 0 4px 4px 0;
-        }
-
-        .cabin-block {
-            margin-top: 6px;
-        }
-
-        /* "SEATS – 13" / "CABIN SIZE – …" as a two-cell table rather than
-           a label <span> immediately followed by its value as plain text:
-           dompdf has a rendering bug where that pattern — plain text
-           right after a differently-sized inline <span> on the same line
-           — renders the text bold no matter what font-weight it's
-           actually given (confirmed in isolation; not a deliberate style,
-           dompdf just ignores font-weight there). Table cells don't share
-           the bug, since each cell is its own layout/font context, and
-           still sit flush on one line the same way inline content would. */
-        table.detail-row {
-            border-collapse: collapse;
-        }
-
-        table.detail-row td {
-            padding: 0;
-        }
-
-        table.detail-row td.detail-label-inline {
-            white-space: nowrap;
-            padding-right: 4px;
-        }
-
-        table.detail-row.cabin-size-row {
-            margin-top: 3px;
-        }
-
-        .cabin-seats {
-            color: #111827;
-        }
-
-        /* The "SEATS –" / "CABIN SIZE –" label cell itself — same font as
-           .detail-label (Amenities' own standalone line) but staying
-           inline as a table cell rather than a block. */
-        .detail-label-inline {
-            font-weight: normal;
-            text-transform: uppercase;
-            letter-spacing: 0.4px;
-            font-size: 8px;
             color: #6b7280;
         }
 
-        .cabin-summary {
-            color: #374151;
-        }
-
-        table.offer-footer-row {
+        /* Specs: thin top/bottom rules, thin vertical dividers between cells. */
+        table.spec-row {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 8px;
+            margin-top: 12px;
+            border-top: 1px solid #E7E2DA;
+            border-bottom: 1px solid #E7E2DA;
         }
 
-        table.offer-footer-row td {
+        table.spec-row td {
+            padding: 8px 0 8px 12px;
+            vertical-align: top;
+            border-left: 1px solid #E7E2DA;
+        }
+
+        table.spec-row td.first {
+            padding-left: 0;
+            border-left: none;
+        }
+
+        .spec-label {
+            font-size: 6.5px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            color: #8b8f98;
+        }
+
+        .spec-value {
+            margin-top: 3px;
+            font-size: 11.5px;
+            font-weight: bold;
+            color: #1B2A4A;
+            white-space: nowrap;
+        }
+
+        /* Amenities (left) and price box (right) share the card's last row. */
+        /* Fixed layout + explicit widths (card body is 661px inside its
+           padding): a long row of pills wraps inside its own cell instead
+           of widening the table and pushing the price box off the card. */
+        table.card-bottom {
+            width: 661px;
+            table-layout: fixed;
+            border-collapse: collapse;
+            margin-top: 12px;
+        }
+
+        table.card-bottom td {
+            padding: 0;
             vertical-align: bottom;
         }
 
-        table.offer-footer-row td.price-cell {
+        td.amenities-cell {
+            width: 471px;
+            padding-right: 14px;
+        }
+
+        td.price-cell {
+            width: 176px;
+        }
+
+        .amenity-pill {
+            display: inline-block;
+            border: 1px solid #D9C9BF;
+            border-radius: 11px;
+            padding: 3px 9px 3px 7px;
+            margin: 5px 5px 0 0;
+            font-size: 8px;
+            color: #374151;
+            white-space: nowrap;
+        }
+
+        .amenity-pill img {
+            width: 11px;
+            height: 11px;
+            margin-right: 4px;
+            vertical-align: -2px;
+        }
+
+        /* Fixed width + margin-left:auto pins the box to the card's right
+           edge whatever width dompdf hands the cell. */
+        .price-box {
+            width: 132px;
+            margin-left: auto;
+            background-color: #1B2A4A;
+            border-radius: 10px;
+            padding: 8px 14px 9px 14px;
+            color: #ffffff;
             text-align: right;
         }
 
-        /* Total Price tucked directly under the left column's cabin/seats
-           details (two-column layout only) instead of isolated in its own
-           row at the very bottom of the card — see table.offer-footer-row
-           above, still used for the single-column fallback. */
-        .price-block {
-            margin-top: 8px;
+        .price-label {
+            font-size: 6.5px;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+            color: #c9d0dd;
         }
 
-        .price-label {
-            margin-bottom: 2px;
+        .price-amount {
+            margin-top: 2px;
+            font-size: 16px;
+            font-weight: bold;
+        }
+
+        .price-currency {
+            font-size: 9px;
+            font-weight: bold;
+            letter-spacing: 0.5px;
         }
 
         .standard-notes {
@@ -419,20 +458,26 @@
 </head>
 <body>
 
-    @include('pdf.partials.footer')
+    {{-- Fixed layers first, so dompdf repeats them on every page. --}}
+    <div class="page-bg"></div>
 
-    <table class="header-row">
-        <tr>
-            <td class="logo-cell">
-                <div>@include('pdf.partials.logo')</div>
-                <h1 class="quotation-title">QUOTATION</h1>
-            </td>
-            <td class="meta-cell">
-                <div>Date Generated: {{ now()->format('d M Y') }}</div>
-                <div>Quote Ref: {{ $quoteRequest->quotation_reference }}</div>
-            </td>
-        </tr>
-    </table>
+    <div class="page-header">
+        <table>
+            <tr>
+                <td class="logo-cell">@include('pdf.partials.logo')</td>
+                <td class="meta-cell">
+                    <span class="meta-label">Quote ref</span>
+                    <span class="meta-ref">{{ $quoteRequest->quotation_reference }}</span>
+                    <span class="meta-gap meta-label">Generated</span>
+                    <span>{{ $generatedOn }}</span>
+                </td>
+            </tr>
+        </table>
+    </div>
+
+    @include('pdf.partials.footer-compact')
+
+    <h1 class="quotation-title">QUOTATION</h1>
 
     <div class="section">
         <div class="section-title">Client</div>
@@ -497,77 +542,76 @@
         </ul>
     </div>
 
-    <div class="section">
-        <div class="section-title">
-            {{ $optionCount > 1 ? 'Aircraft Options' : 'Aircraft' }}
-        </div>
-
-        @foreach ($offers as $index => $offer)
-            <div class="box offer-option">
-                @if ($optionCount > 1)
-                    <div class="card-label option-label">Option {{ $index + 1 }}</div>
-                @endif
-
-                <div class="aircraft-model">{{ $offer['aircraft_type'] }}</div>
-
-                @if ($offer['tail'] && count($offer['tail']['photos']) > 0)
-                    {{-- Text details on the left, the two photos side by
-                         side on the right. Total Price sits directly under
-                         the left column's cabin details rather than in its
-                         own row below — the left column is the shorter of
-                         the two, so that's where the card has room. --}}
-                    <table class="offer-columns">
-                        <tr>
-                            <td class="offer-text-col">
-                                @include('quotes.partials.tail-details', ['tail' => $offer['tail']])
-                                <div class="price-block">
-                                    @include('quotes.partials.price-block', ['amount' => $offer['total_price'], 'currency' => $offer['currency'], 'formatAmount' => $formatAmount])
-                                </div>
-                            </td>
-                            <td class="offer-photos-col">
-                                <table class="photo-row">
-                                    <tr>
-                                        @foreach ($offer['tail']['photos'] as $photoIndex => $photo)
-                                            @if ($photoIndex > 0)
-                                                <td class="photo-gap"></td>
-                                            @endif
-                                            <td class="photo-cell"><img src="{{ $photo }}" alt="Aircraft photo"></td>
-                                        @endforeach
-                                    </tr>
-                                </table>
-                            </td>
-                        </tr>
-                    </table>
-                @else
-                    @if ($offer['tail'])
-                        {{-- Tail matched but no photos on file — amenities/cabin
-                             info still applies, just without a photo column. --}}
-                        @include('quotes.partials.tail-details', ['tail' => $offer['tail']])
-                    @elseif ($offer['cabin'])
-                        {{-- No Tail match, but the aircraft type was found in
-                             aircraft_speed_reference — same cabin/seats line,
-                             minus amenities and photos, neither of which
-                             exist outside a Tail record. tail-details already
-                             skips its amenities block on an empty array, so
-                             this reuses it as-is rather than forking it. --}}
-                        @include('quotes.partials.tail-details', ['tail' => ['amenities' => [], 'seats' => $offer['cabin']['seats'], 'cabin_summary' => $offer['cabin']['cabin_summary']]])
+    {{-- Page 1 is the intro above; aircraft cards start on page 2, two per
+         page. Nothing here may name the operator or the registration. --}}
+    @foreach (array_chunk($offers, 2, true) as $pair)
+        {{-- padding-top centres this page's card(s) vertically; measured
+             by QuoteRequestController::cardPageOffsets() in a first
+             layout pass (dompdf can't centre vertically on its own). --}}
+        <div class="card-page" data-card-page="{{ $loop->index }}" style="padding-top: {{ ($cardPageOffsets ?? [])[$loop->index] ?? 0 }}px">
+            @foreach ($pair as $index => $offer)
+              <div class="card-block">
+                <div class="option-number">Option {{ sprintf('%02d', $index + 1) }}</div>
+                <div class="card">
+                    @if (count($offer['photos']) > 0)
+                        <table class="photos">
+                            <tr>
+                                @foreach ($offer['photos'] as $photoIndex => $photo)
+                                    @if ($photoIndex > 0)
+                                        <td class="photo-gap"></td>
+                                    @endif
+                                    <td><img class="photo-{{ $photo['box'] }}" src="{{ $photo['src'] }}" alt="Aircraft photo"></td>
+                                @endforeach
+                            </tr>
+                        </table>
                     @endif
 
-                    {{-- Single-column cases (no tail, or tail without
-                         photos) have no left/right imbalance to fix, so
-                         Total Price stays in its own row, right-aligned. --}}
-                    <table class="offer-footer-row">
-                        <tr>
-                            <td></td>
-                            <td class="price-cell">
-                                @include('quotes.partials.price-block', ['amount' => $offer['total_price'], 'currency' => $offer['currency'], 'formatAmount' => $formatAmount])
-                            </td>
-                        </tr>
-                    </table>
-                @endif
-            </div>
-        @endforeach
-    </div>
+                    <div class="card-body">
+                        <div class="aircraft-name">{{ $offer['aircraft_type'] }}</div>
+                        @if ($offer['category'])
+                            <div class="aircraft-category">{{ $offer['category'] }}</div>
+                        @endif
+
+                        @if (count($offer['specs']) > 0)
+                            <table class="spec-row">
+                                <tr>
+                                    @foreach ($offer['specs'] as $specIndex => $spec)
+                                        <td class="{{ $specIndex === 0 ? 'first' : '' }}" style="width: {{ round(100 / count($offer['specs']), 2) }}%">
+                                            <div class="spec-label">{{ $spec['label'] }}</div>
+                                            <div class="spec-value">{{ $spec['value'] }}</div>
+                                        </td>
+                                    @endforeach
+                                </tr>
+                            </table>
+                        @endif
+
+                        <table class="card-bottom">
+                            <tr>
+                                <td class="amenities-cell">
+                                    @foreach ($offer['amenities'] as $amenity)
+                                        <span class="amenity-pill"><img src="{{ $amenity['icon'] }}" alt="">{{ $amenity['label'] }}</span>
+                                    @endforeach
+                                </td>
+                                <td class="price-cell">
+                                    <div class="price-box">
+                                        <div class="price-label">Total price</div>
+                                        @if ($offer['currency'] === null)
+                                            {{-- Backstop only: QuoteRequestController::pdf() refuses to
+                                                 build a PDF for a selected offer with no price. --}}
+                                            <div class="price-amount">Price pending</div>
+                                        @else
+                                            <div class="price-amount">{{ $wholeAmount($offer['total_price']) }} <span class="price-currency">{{ $offer['currency'] }}</span></div>
+                                        @endif
+                                    </div>
+                                </td>
+                            </tr>
+                        </table>
+                    </div>
+                </div>
+              </div>
+            @endforeach
+        </div>
+    @endforeach
 
 </body>
 </html>

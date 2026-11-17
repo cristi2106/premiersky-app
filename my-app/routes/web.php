@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AircraftSpeedReferenceController;
+use App\Http\Controllers\AircraftSpeedReferencePhotoController;
 use App\Http\Controllers\AirportController;
 use App\Http\Controllers\ClientController;
 use App\Http\Controllers\ContractController;
@@ -36,6 +37,8 @@ Route::middleware('auth')->group(function () {
 
     Route::get('aircraft-speed-references/search', [AircraftSpeedReferenceController::class, 'search'])->name('aircraft-speed-references.search');
     Route::resource('aircraft-speed-references', AircraftSpeedReferenceController::class)->except('show');
+    Route::post('aircraft-speed-references/{aircraft_speed_reference}/photo', [AircraftSpeedReferencePhotoController::class, 'store'])->name('aircraft-speed-references.photo.store');
+    Route::delete('aircraft-speed-references/{aircraft_speed_reference}/photo/{slot}', [AircraftSpeedReferencePhotoController::class, 'destroy'])->name('aircraft-speed-references.photo.destroy')->whereIn('slot', [1, 2]);
 
     Route::get('flight-calculator', [FlightCalculatorController::class, 'index'])->name('flight-calculator.index');
     Route::post('flight-calculator/calculate', [FlightCalculatorController::class, 'calculate'])->name('flight-calculator.calculate');
@@ -49,6 +52,7 @@ Route::middleware('auth')->group(function () {
     Route::get('quotes', [QuoteController::class, 'index'])->name('quotes.index');
     Route::post('quote-requests/{quoteRequest}/offers', [QuoteOfferController::class, 'store'])->name('quote-requests.offers.store');
     Route::patch('quote-offers/{quoteOffer}', [QuoteOfferController::class, 'update'])->name('quote-offers.update');
+    Route::get('quote-offers/{quoteOffer}/photo-options', [QuoteOfferController::class, 'photoOptions'])->name('quote-offers.photo-options');
     Route::post('quote-offers/{quoteOffer}/generate-contract', [QuoteOfferController::class, 'generateContract'])->name('quote-offers.generate-contract');
     Route::post('quote-requests', [QuoteRequestController::class, 'store'])->name('quote-requests.store');
     Route::get('quote-requests/{quoteRequest}/schedule', [QuoteRequestController::class, 'editSchedule'])->name('quote-requests.schedule.edit');

@@ -253,6 +253,12 @@ const onCommissionChanged = (payload) => {
     sharedCommission.value = payload;
 };
 
+// Catering under "Apply to all" -- same pattern as sharedCommission.
+const sharedCatering = ref(null);
+const onCateringChanged = (payload) => {
+    sharedCatering.value = { ...payload };
+};
+
 // --- Client-facing quotation PDF ---
 
 const clientId = ref(props.quoteRequest?.client?.id ?? null);
@@ -613,10 +619,12 @@ const hasActiveQuote = computed(() => props.tripId !== '' || props.quoteRequest 
                         :offer="offer"
                         :apply-to-all="applyCommissionToAll"
                         :shared-commission="sharedCommission"
+                        :shared-catering="sharedCatering"
                         :show-apply-to-all-checkbox="offer.id === offers[0]?.id"
                         :has-client="clientId !== null"
                         @update:apply-to-all="applyCommissionToAll = $event"
                         @commission-changed="onCommissionChanged"
+                        @catering-changed="onCateringChanged"
                     />
                 </div>
 

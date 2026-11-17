@@ -268,7 +268,7 @@
         }
 
         .terms-block {
-            margin-top: 9px;
+            margin-top: 7px;
         }
 
         .terms-block:first-child {
@@ -276,7 +276,7 @@
         }
 
         .terms-block.has-heading {
-            margin-top: 20px;
+            margin-top: 15px;
         }
 
         .terms-block.has-heading:first-child {
@@ -285,7 +285,7 @@
 
         .terms-heading {
             font-weight: bold;
-            margin-bottom: 6px;
+            margin-bottom: 4px;
         }
 
         .terms-title {
@@ -297,7 +297,7 @@
         }
 
         .terms-line {
-            margin: 0 0 9px;
+            margin: 0 0 6px;
         }
 
         .terms-line:last-child {

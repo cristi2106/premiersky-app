@@ -35,6 +35,7 @@ class Tail extends Model
         'wifi',
         'bed',
         'entertainment_system',
+        'galley',
         'pets_allowed',
         'smoking_allowed',
         'photo_1',
@@ -61,6 +62,7 @@ class Tail extends Model
         'wifi' => 'boolean',
         'bed' => 'boolean',
         'entertainment_system' => 'boolean',
+        'galley' => 'boolean',
         'pets_allowed' => 'boolean',
         'smoking_allowed' => 'boolean',
     ];

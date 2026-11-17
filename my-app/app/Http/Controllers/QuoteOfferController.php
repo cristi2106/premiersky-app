@@ -13,6 +13,7 @@ use App\Models\QuoteRequestLeg;
 use App\Models\Tail;
 use App\Services\AircraftTypeMatcher;
 use App\Services\FlightCalculator;
+use App\Services\OfferPhotoResolver;
 use App\Services\QuoteOfferPresenter;
 use App\Services\SequentialReferenceGenerator;
 use App\Services\TripScheduleResolver;
@@ -72,13 +73,14 @@ class QuoteOfferController extends Controller
         // gets copied. This path additionally has a price in hand.
         $offer = QuoteOffer::forTail($tail)->fill([
             'offered_price' => $data['offered_price'],
+            'operator_price' => $data['offered_price'],
             'offered_currency' => $data['offered_currency'],
             'commission_type' => $data['commission_type'] ?? null,
             'commission_value' => $data['commission_value'] ?? null,
         ]);
 
         $offer->quoteRequest()->associate($quoteRequest);
-        $offer->final_price = $offer->calculateFinalPrice();
+        $offer->final_price = $offer->calculateFinalPrice() ?? $offer->operator_price;
         $offer->save();
 
         // Same "at least one offer means offers received" flip
@@ -117,26 +119,91 @@ class QuoteOfferController extends Controller
      * would also mean re-deciding what an Inertia partial reload should
      * and shouldn't touch on a route that isn't quotes.index).
      */
-    public function update(Request $request, QuoteOffer $quoteOffer, QuoteOfferPresenter $presenter): JsonResponse
+    public function update(
+        Request $request,
+        QuoteOffer $quoteOffer,
+        QuoteOfferPresenter $presenter,
+        OfferPhotoResolver $photoResolver
+    ): JsonResponse
     {
+        // operator_price is the operator's own figure: the card only offers
+        // an input for it on an offer that has none yet (a manual quote's
+        // unpriced reference offer). Commission and the Price field never
+        // send it — they edit final_price / commission_* instead.
+        // commission_value has no min: a Price below operator_price is
+        // allowed and yields a negative commission.
         $data = $request->validate([
-            'offered_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'operator_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'offered_currency' => ['sometimes', 'nullable', Rule::in(['EUR', 'RON', 'USD'])],
             'commission_type' => ['sometimes', 'nullable', Rule::in(QuoteOffer::COMMISSION_TYPES)],
-            'commission_value' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'commission_value' => ['sometimes', 'nullable', 'numeric'],
+            'final_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'selected' => ['sometimes', 'boolean'],
+            'catering' => ['sometimes', 'nullable', Rule::in(array_keys(QuoteOffer::CATERING_OPTIONS))],
+            // Photo override: null/absent = automatic, 'library', or 'tail'
+            // (+ photo_tail_id). See OfferPhotoResolver.
+            'photo_source' => ['sometimes', 'nullable', Rule::in(QuoteOffer::PHOTO_SOURCES)],
+            'photo_tail_id' => ['sometimes', 'nullable', 'integer', 'required_if:photo_source,tail'],
         ]);
+
+        if ($request->has('photo_source')) {
+            if (($data['photo_source'] ?? null) === 'tail') {
+                // Same aircraft type only, and only tails that have photos.
+                abort_unless(
+                    $photoResolver->eligibleTails($quoteOffer)->contains('id', $data['photo_tail_id']),
+                    422,
+                    'That tail has no photos of this aircraft type to use.'
+                );
+            } else {
+                $data['photo_tail_id'] = null;
+            }
+        }
 
         $quoteOffer->fill($data);
 
-        if ($request->hasAny(['offered_price', 'commission_type', 'commission_value'])) {
-            $quoteOffer->final_price = $quoteOffer->calculateFinalPrice();
+        // offered_price is the as-parsed email price (the parser matches an
+        // offer back to its email block by it), so an email offer's is never
+        // touched. A manual offer has no email, and its offered_price just
+        // follows operator_price (sort order and PDF fallbacks read it).
+        if ($request->has('operator_price') && $quoteOffer->source === 'manual') {
+            $quoteOffer->offered_price = $quoteOffer->operator_price;
+        }
+
+        if ($request->hasAny(['operator_price', 'commission_type', 'commission_value', 'final_price'])) {
+            // A typed client Price is stored exactly as given (the card
+            // derived the commission from it); otherwise final_price is
+            // recalculated server-side, never trusted from the card's
+            // live preview. No commission at all means client price =
+            // operator price.
+            if (! $request->has('final_price')) {
+                $quoteOffer->final_price = $quoteOffer->calculateFinalPrice() ?? $quoteOffer->operator_price;
+            }
         }
 
         $quoteOffer->save();
 
         return response()->json([
             'offer' => $presenter->present($quoteOffer->fresh('tail')),
+        ]);
+    }
+
+    /**
+     * The tails an offer's photos could be switched to: tails of the same
+     * aircraft type that have photos, best first. INTERNAL — operator and
+     * registration are shown to the user picking, never on the PDF. Fetched
+     * on demand rather than shipped with every offer.
+     */
+    public function photoOptions(QuoteOffer $quoteOffer, OfferPhotoResolver $photoResolver): JsonResponse
+    {
+        $quoteOffer->load('tail');
+
+        return response()->json([
+            'tails' => $photoResolver->eligibleTails($quoteOffer)->map(fn (Tail $tail) => [
+                'id' => $tail->id,
+                'tail' => $tail->tail,
+                'operator' => $tail->operator,
+                'photos' => array_values(array_filter([$tail->photo1_url, $tail->photo2_url])),
+            ])->values(),
         ]);
     }
 

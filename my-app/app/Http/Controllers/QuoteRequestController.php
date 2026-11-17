@@ -9,17 +9,19 @@ use App\Models\QuoteOffer;
 use App\Models\QuoteRequest;
 use App\Models\QuoteRequestLeg;
 use App\Models\Tail;
+use App\Services\AircraftTypeResolver;
 use App\Services\AvinodeQuoteEmailParser;
 use App\Services\FlightCalculator;
+use App\Services\OfferPhotoResolver;
 use App\Services\SequentialReferenceGenerator;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
@@ -28,7 +30,11 @@ class QuoteRequestController extends Controller
 {
     use RetriesOnReferenceCollision;
 
-    public function __construct(private readonly FlightCalculator $calculator) {}
+    public function __construct(
+        private readonly FlightCalculator $calculator,
+        private readonly AircraftTypeResolver $aircraftTypes,
+        private readonly OfferPhotoResolver $offerPhotos,
+    ) {}
 
     /**
      * Creates a Quote entirely by hand — for a trip that never came
@@ -268,42 +274,45 @@ class QuoteRequestController extends Controller
     }
 
     /**
-     * Mirrors resources/js/tailAmenities.js's key/label pairs — kept in
-     * sync by hand since one lives in JS (the Tails module's own UI) and
-     * this one renders server-side into the PDF.
+     * Tail amenity column => [PDF pill text, icon file in
+     * resources/images/pdf-icons]. Same columns as resources/js/tailAmenities.js
+     * (the Tails form), but with the client-facing wording used on the quote.
      */
     private const AMENITIES = [
-        ['lavatory', 'Lavatory'],
-        ['wifi', 'WiFi'],
-        ['bed', 'Bed / flat sleeping space'],
-        ['entertainment_system', 'TV / entertainment system'],
-        ['pets_allowed', 'Pets allowed'],
-        ['smoking_allowed', 'Smoking allowed'],
+        'wifi' => ['Wi-Fi', 'wifi'],
+        'bed' => ['Flat-bed seats', 'bed-double'],
+        'galley' => ['Galley', 'cooking-pot'],
+        'lavatory' => ['Lavatory', 'toilet'],
+        'entertainment_system' => ['Entertainment', 'tv'],
+        'pets_allowed' => ['Pets allowed', 'paw-print'],
+        'smoking_allowed' => ['Smoking allowed', 'cigarette'],
+    ];
+
+    /** Offer catering value => [PDF pill text, icon]. */
+    private const CATERING_PILLS = [
+        'included' => ['Catering included', 'utensils'],
+        'snacks_drinks' => ['Snacks & drinks', 'coffee'],
+        'not_included' => ['No catering', 'utensils-crossed'],
     ];
 
     /**
-     * Every Tail photo is displayed at exactly this size (CSS px, matching
-     * the PDF's other px-based measurements — see table.photo-row in
-     * quotes/pdf.blade.php, which this needs to stay sized for) — dompdf
-     * has no `object-fit` support (checked: not referenced anywhere in
-     * vendor/dompdf/dompdf), so getting uniform, uncropped-looking photos
-     * out of wildly different upload dimensions means actually cropping
-     * them ourselves before they're embedded — see croppedPhotoDataUri().
-     * Sized to sit two-up, side by side, in the photos column rather than
-     * stacked — same 200:113 aspect ratio, scaled to the pair's combined
-     * width against td.offer-photos-col's share of the card (56% → 48%
-     * went to the text column to make room for these growing).
+     * Photo boxes on a quote card, in CSS px — must match the .photo-*
+     * widths/height in quotes/pdf.blade.php. The card's inner width is
+     * 701px (A4 content width minus the card's 1px borders): exterior
+     * 418px + 4px white gap + cabin 279px, or one photo across all 701px.
+     * dompdf has no object-fit, so every photo is centre-cropped to its
+     * box's exact ratio first (croppedPhotoDataUri) and never stretches.
      */
-    private const PHOTO_WIDTH = 177;
+    private const PHOTO_BOXES = [
+        'left' => [418, 200],
+        'right' => [279, 200],
+        'full' => [701, 200],
+    ];
 
-    private const PHOTO_HEIGHT = 100;
+    /** Rendered at 2x the box for print sharpness; JPEG quality 80 keeps the PDF email-sized. */
+    private const PHOTO_SCALE = 2;
 
-    /**
-     * Lazy cache for allAircraftSpeedReferences() — see its own doc
-     * comment for why the whole table is loaded once per request rather
-     * than queried per offer.
-     */
-    private ?Collection $aircraftSpeedReferences = null;
+    private const PHOTO_JPEG_QUALITY = 80;
 
     /**
      * Attaches (or clears) the client this quote request is for. Plain
@@ -453,25 +462,120 @@ class QuoteRequestController extends Controller
         $itineraryLegs = $this->buildItineraryLegs($quoteRequest, $selectedOffers->first(), $parser);
         $offers = $selectedOffers->map(fn ($offer) => $this->buildOfferForPdf($offer))->all();
 
-        $pdf = Pdf::loadView('quotes.pdf', [
+        $viewData = [
             'quoteRequest' => $quoteRequest,
             'client' => $quoteRequest->client,
             'itineraryLegs' => $itineraryLegs,
-            // Whether flight_duration_minutes on each of the above is
-            // meaningful — only ever true for a manually-created quote
-            // (quote_request_legs, each calculated against the quote's own
-            // reference Tail — see saveLegs()); an email-pulled quote's
-            // parsed itinerary never carried a duration at all, so the
-            // PDF's Flight Time column would just be blank for every row
-            // and isn't shown, matching how it never showed one before
-            // this multi-leg support existed.
-            'showFlightTime' => $quoteRequest->legs->isNotEmpty(),
+            // Flight Time column whenever at least one row has a time: a
+            // manual quote's calculated legs, or an email quote's own
+            // flight time. Hidden only when no source has one at all.
+            'showFlightTime' => collect($itineraryLegs)->contains(fn (array $leg) => $leg['flight_duration_minutes'] !== null),
             'offers' => $offers,
-        ]);
+        ];
+
+        // Card pages are centred vertically: lay out once to measure each
+        // page's cards, then render for real with the padding that centres them.
+        $viewData['cardPageOffsets'] = $this->cardPageOffsets($viewData);
+
+        $pdf = Pdf::loadView('quotes.pdf', $viewData);
+
+        // Embed only the glyphs actually used: the full DejaVu Sans + Bold
+        // fonts were ~0.9 MB of every quote, more than all the photos
+        // together. Quote PDF only -- config/dompdf.php (and so the
+        // contract PDF) is left as it is.
+        $pdf->setOption('enable_font_subsetting', true);
+
+        $this->stampPageNumbers($pdf);
 
         $filenameSafeReference = str_replace('/', '-', $quoteRequest->quotation_reference);
 
         return $pdf->stream("quotation-{$filenameSafeReference}.pdf");
+    }
+
+    /**
+     * Content height of a quote PDF page in pt: A4 (841.89pt) minus the
+     * @page top/bottom margins in quotes/pdf.blade.php (103px + 44px, at
+     * dompdf's 96 dpi = x0.75). Keep in sync with that @page rule.
+     */
+    private const PDF_CONTENT_HEIGHT_PT = 841.89 - (103 + 44) * 0.75;
+
+    /**
+     * Top padding (CSS px) that vertically centres each aircraft-card page
+     * between the header and footer. dompdf can't centre vertically itself
+     * (vertical-align: middle on a full-height cell breaks its layout), so
+     * this lays the PDF out once without offsets, reads each .card-page's
+     * real height from dompdf's frame tree, and returns half the leftover
+     * space. A page whose cards don't fit gets 0 (plain top alignment).
+     *
+     * @param  array<string, mixed>  $viewData
+     * @return list<int> one offset per card page, in order
+     */
+    private function cardPageOffsets(array $viewData): array
+    {
+        $measure = Pdf::loadView('quotes.pdf', ['cardPageOffsets' => []] + $viewData);
+        $offsets = [];
+
+        // dompdf frees its frame tree once rendering ends, so heights are
+        // read in an end_frame callback while each frame still has them.
+        $measure->getDomPDF()->setCallbacks([[
+            'event' => 'end_frame',
+            'f' => function ($frame) use (&$offsets) {
+                $node = $frame->get_node();
+
+                if (! $node instanceof \DOMElement || ! $node->hasAttribute('data-card-page')) {
+                    return;
+                }
+
+                // A block split over two pages renders twice: keep the first.
+                $index = (int) $node->getAttribute('data-card-page');
+
+                if (isset($offsets[$index])) {
+                    return;
+                }
+
+                $spare = self::PDF_CONTENT_HEIGHT_PT - $frame->get_border_box()[3];
+                $offsets[$index] = $spare > 1 ? (int) floor($spare / 2 / 0.75) : 0;
+            },
+        ]]);
+
+        $measure->render();
+
+        ksort($offsets);
+
+        return array_values($offsets);
+    }
+
+    /**
+     * Writes "Page X / Y" at the right end of the quotation's one-line
+     * footer (pdf.partials.footer-compact) on every page. Done here rather
+     * than in CSS because dompdf only knows the page total after layout --
+     * CSS counter(pages) renders as 0. Positions mirror the view's CSS:
+     * 45px right margin, footer text 8px #9ca3af (px -> pt at dompdf's
+     * 96 dpi = x0.75).
+     */
+    private function stampPageNumbers(\Barryvdh\DomPDF\PDF $pdf): void
+    {
+        $pdf->render();
+
+        $pdf->getDomPDF()->getCanvas()->page_script(
+            function (int $page, int $total, \Dompdf\Canvas $canvas, \Dompdf\FontMetrics $metrics) {
+                $text = "Page {$page} / {$total}";
+                $font = $metrics->getFont('DejaVu Sans');
+                $size = 8 * 0.75;
+                $width = $metrics->getTextWidth($text, $font, $size);
+
+                $canvas->text(
+                    $canvas->get_width() - 45 * 0.75 - $width,
+                    // Same top as the contact text on that line (measured: 23pt
+                    // above the bottom edge of an A4 page).
+                    $canvas->get_height() - 23,
+                    $text,
+                    $font,
+                    $size,
+                    [156 / 255, 163 / 255, 175 / 255],
+                );
+            }
+        );
     }
 
     /**
@@ -485,9 +589,9 @@ class QuoteRequestController extends Controller
      *
      * Both branches return the same shape, so quotes.pdf's Itinerary table
      * doesn't need to know which kind of quote it's rendering — only
-     * whether to show the Leg column at all (more than one row) and the
-     * Flight Time column (only ever populated on the manual-quote branch —
-     * see pdf()'s own 'showFlightTime' prop).
+     * whether to show the Leg column at all (more than one row). Flight
+     * time: each leg's calculated duration (manual), or the cheapest
+     * offer's own flight time from the email (email-pulled).
      *
      * @return list<array{date: ?string, departure: ?string, arrival: ?string, departure_time: ?string, arrival_time: ?string, pax: ?int, flight_duration_minutes: ?int}>
      */
@@ -519,7 +623,9 @@ class QuoteRequestController extends Controller
             'departure_time' => $parsed['departure_time'] ?? null,
             'arrival_time' => $parsed['arrival_time'] ?? null,
             'pax' => $parsed['pax'] ?? null,
-            'flight_duration_minutes' => null,
+            // The email's own flight time for the same offer the rest of
+            // this row is read from ("02:15" on the offer).
+            'flight_duration_minutes' => $this->offerFlightMinutes($cheapestOffer),
         ]];
     }
 
@@ -555,229 +661,154 @@ class QuoteRequestController extends Controller
     }
 
     /**
-     * Operators occasionally list their floating fleet in Avinode under
-     * their own brand instead of the manufacturer — Platoon Aviation's
-     * quotes read "PLATOON PC-24" for what is actually a Pilatus PC-24
-     * (see tests/fixtures/avinode-emails/sample-5-platoon-entity-in-name.txt
-     * — that's the literal text in the source email, so the parser
-     * extracting it verbatim isn't a bug to fix there). Corrected once,
-     * here, rather than at parse time, so the raw offer keeps recording
-     * exactly what the operator sent; only the client-facing PDF (and the
-     * aircraft_speed_reference lookup, which needs the real manufacturer
-     * name to match at all) ever see the corrected form. Keyed on the
-     * type string's first word, lowercased.
-     */
-    private const OPERATOR_BRAND_ALIASES = [
-        'platoon' => 'Pilatus',
-    ];
-
-    /**
-     * Shapes one selected offer into exactly what the PDF is allowed to
-     * show: aircraft type and a single combined total price always;
-     * photos/amenities always require a matched Tail (that's the only
-     * place those live) — but cabin size/seats have a second source: when
-     * there's no Tail match, we fall back to looking the offer's aircraft
-     * type up in aircraft_speed_reference directly (the same reference
-     * data the Flight Calculator and Contracts use), so an offer whose
-     * registration didn't match anything can still show cabin details as
-     * long as its type is on file. See matchAircraftSpeedReference().
+     * Shapes one selected offer into exactly what the quote card may show.
+     * Only the client's final price leaves this method (never operator
+     * price or commission), and nothing that names the operator or the
+     * registration: photos leave as anonymous data URIs, and labels are
+     * built here rather than taken from the photo resolver.
      *
-     * @return array<string, mixed>
+     * Sources:
+     *  - photos: OfferPhotoResolver (assigned tail -> same operator + type
+     *    tail -> aircraft type library), slot 1 = exterior, 2 = cabin;
+     *  - seats / cabin / baggage: the aircraft type data
+     *    (aircraft_speed_reference) of the assigned tail, or matched by
+     *    type name for a floating-fleet offer;
+     *  - amenities: the offer's own assigned tail only (never borrowed);
+     *  - catering: the offer's own choice.
+     * Flight time is deliberately not on the card: it appears once, in
+     * the itinerary (see buildItineraryLegs()).
+     *
+     * @return array{total_price: float, currency: string, aircraft_type: string, category: ?string, photos: list<array{src: string, box: string}>, specs: list<array{label: string, value: string}>, amenities: list<array{label: string, icon: string}>}
      */
     private function buildOfferForPdf(QuoteOffer $offer): array
     {
         $tail = $offer->tail;
-        $aircraftType = $this->correctOperatorBrandedAircraftType($offer->aircraft_type);
+        $aircraftType = $this->aircraftTypes->correctBrand($offer->aircraft_type);
+        $reference = $tail?->aircraftSpeedReference ?? $this->aircraftTypes->match($aircraftType);
+        $resolved = $this->offerPhotos->resolve($offer);
 
-        $cabin = null;
+        $amenities = [];
 
-        if ($tail === null) {
-            $reference = $this->matchAircraftSpeedReference($aircraftType);
+        if ($pill = self::CATERING_PILLS[$offer->catering] ?? null) {
+            $amenities[] = ['label' => $pill[0], 'icon' => $this->iconDataUri($pill[1])];
+        }
 
-            if ($reference !== null) {
-                $cabin = [
-                    'seats' => $reference->seating_capacity,
-                    'cabin_summary' => $this->buildCabinSummary($reference),
-                ];
+        foreach (self::AMENITIES as $column => [$label, $icon]) {
+            if ($tail?->{$column}) {
+                $amenities[] = ['label' => $label, 'icon' => $this->iconDataUri($icon)];
             }
         }
 
         return [
-            // offered_price + commission, combined into one number — see
-            // QuoteOffer::calculateFinalPrice(). Falls back to the bare
-            // offered price if no commission has been set yet, so the
-            // client document is never left with a blank total.
+            // final_price = operator price + commission; falls back to the
+            // bare offered price if no commission was ever set.
             'total_price' => (float) ($offer->final_price ?? $offer->offered_price),
             'currency' => $offer->offered_currency,
             'aircraft_type' => $aircraftType,
-            'tail' => $tail ? [
-                'category' => $tail->category,
-                'photos' => array_values(array_filter([
-                    $this->croppedPhotoDataUri($tail->photo_1),
-                    $this->croppedPhotoDataUri($tail->photo_2),
-                ])),
-                'amenities' => collect(self::AMENITIES)
-                    ->filter(fn ($pair) => (bool) $tail->{$pair[0]})
-                    ->map(fn ($pair) => $pair[1])
-                    ->values()
-                    ->all(),
-                'seats' => $tail->aircraftSpeedReference?->seating_capacity,
-                'cabin_summary' => $this->buildCabinSummary($tail->aircraftSpeedReference),
-            ] : null,
-            'cabin' => $cabin,
+            'category' => $resolved['category'],
+            'photos' => $this->buildCardPhotos($resolved['slots']),
+            'specs' => $this->buildSpecs($reference),
+            'amenities' => $amenities,
         ];
     }
 
     /**
-     * Swaps a known operator-brand first word for the real manufacturer —
-     * "PLATOON PC-24" becomes "Pilatus PC-24" — leaving everything else
-     * about the string untouched. A no-op for every type that doesn't
-     * start with one of OPERATOR_BRAND_ALIASES' keys, which is the vast
-     * majority. See OPERATOR_BRAND_ALIASES' own doc comment for why this
-     * exists.
+     * Exterior (slot 1) left + cabin (slot 2) right; a lone photo takes the
+     * full card width; none -> [] and the card has no photo row.
+     *
+     * @param  array<int, array{path: string}|null>  $slots
+     * @return list<array{src: string, box: string}>
      */
-    private function correctOperatorBrandedAircraftType(string $aircraftType): string
+    private function buildCardPhotos(array $slots): array
     {
-        $firstSpace = strpos($aircraftType, ' ');
-        $firstWord = $firstSpace === false ? $aircraftType : substr($aircraftType, 0, $firstSpace);
-        $manufacturer = self::OPERATOR_BRAND_ALIASES[mb_strtolower($firstWord)] ?? null;
+        // Only files that actually load count, so a broken upload never
+        // leaves an empty half: a lone survivor simply goes full width.
+        $paths = array_values(array_filter(
+            [$slots[1]['path'] ?? null, $slots[2]['path'] ?? null],
+            fn (?string $path) => $path !== null && is_file(Storage::disk('public')->path($path))
+                && @getimagesize(Storage::disk('public')->path($path)) !== false
+        ));
 
-        if ($manufacturer === null) {
-            return $aircraftType;
+        $boxes = count($paths) === 2 ? ['left', 'right'] : ['full'];
+        $photos = [];
+
+        foreach (array_slice($paths, 0, count($boxes)) as $index => $path) {
+            [$width, $height] = self::PHOTO_BOXES[$boxes[$index]];
+
+            if ($src = $this->croppedPhotoDataUri($path, $width, $height)) {
+                $photos[] = ['src' => $src, 'box' => $boxes[$index]];
+            }
         }
 
-        return $manufacturer.substr($aircraftType, strlen($firstWord));
+        return $photos;
     }
 
     /**
-     * Looks up aircraft_speed_reference by aircraft type name for offers
-     * with no Tail match.
+     * The card's specs row, in display order; a missing value drops its cell.
      *
-     * An exact (even case-insensitive) match almost never fires in
-     * practice: offer aircraft_type comes free-text from a parsed Avinode
-     * email and is consistently just the model — "Challenger 604",
-     * "Legacy 650", "Phenom 300E" — while aircraft_speed_reference.type_name
-     * (imported from the CSV) always carries the manufacturer prefix —
-     * "Bombardier Challenger 604", "Embraer Legacy 650", "Embraer Phenom
-     * 300E" — sometimes with extra spacing/hyphen differences on top of
-     * that ("Gulfstream G-200" vs "Gulfstream G200", "Falcon 900 LX" vs
-     * "Falcon 900LX"). So instead: strip whitespace/hyphens from both
-     * sides and check whether the reference name *ends with* the offer's
-     * (normalized) type — the manufacturer prefix, if any, just falls
-     * before the match. Matching on a full trailing token this way
-     * (rather than a loose substring search) avoids "Legacy 650" wrongly
-     * matching "Legacy 650E" and similar near-miss model names.
-     *
-     * If that still turns up more than one row (or none), that's treated
-     * as no match — showing no cabin line beats guessing wrong — which is
-     * also what correctly happens for a type that isn't in the table at
-     * all under any manufacturer, e.g. a typo'd "PLATOON PC-24".
+     * @return list<array{label: string, value: string}>
      */
-    private function matchAircraftSpeedReference(string $aircraftType): ?AircraftSpeedReference
+    private function buildSpecs(?AircraftSpeedReference $reference): array
     {
-        $needle = $this->normalizeAircraftTypeName($aircraftType);
+        $metres = fn ($value) => $value !== null ? number_format((float) $value, 2).' m' : null;
 
-        if ($needle === '') {
-            return null;
+        $specs = [
+            'Seats' => $reference?->seating_capacity ? (string) $reference->seating_capacity : null,
+            'Cabin height' => $metres($reference?->cabin_height_m),
+            'Cabin width' => $metres($reference?->cabin_width_m),
+            'Cabin length' => $metres($reference?->cabin_length_m),
+            'Baggage' => $reference?->baggage_capacity_m3 !== null
+                ? number_format((float) $reference->baggage_capacity_m3, 2).' m³'
+                : null,
+        ];
+
+        return collect($specs)
+            ->filter(fn ($value) => $value !== null && $value !== '')
+            ->map(fn ($value, $label) => ['label' => $label, 'value' => $value])
+            ->values()
+            ->all();
+    }
+
+    /** An offer's own flight time in minutes, parsed from "HH:MM"; null when absent/unreadable. */
+    private function offerFlightMinutes(QuoteOffer $offer): ?int
+    {
+        if (is_string($offer->flight_duration) && preg_match('/^(\d{1,2}):(\d{2})$/', trim($offer->flight_duration), $m)) {
+            $minutes = ((int) $m[1]) * 60 + (int) $m[2];
+
+            return $minutes > 0 ? $minutes : null;
         }
 
-        $matches = $this->allAircraftSpeedReferences()->filter(
-            fn (AircraftSpeedReference $reference) => str_ends_with($this->normalizeAircraftTypeName($reference->type_name), $needle)
+        return null;
+    }
+
+    /** An amenity icon (resources/images/pdf-icons) as an inline SVG data URI. */
+    private function iconDataUri(string $name): string
+    {
+        static $cache = [];
+
+        return $cache[$name] ??= 'data:image/svg+xml;base64,'.base64_encode(
+            (string) file_get_contents(resource_path("images/pdf-icons/{$name}.svg"))
         );
-
-        return $matches->count() === 1 ? $matches->first() : null;
     }
 
     /**
-     * Lowercased with all whitespace and hyphens removed, so "Falcon 900
-     * LX", "Falcon 900-LX", and "Falcon900LX" all compare equal — see
-     * matchAircraftSpeedReference().
+     * Embeds a photo as a JPEG data URI, centre-cropped to exactly the
+     * box's aspect ratio and resampled to PHOTO_SCALE x the box size, at
+     * PHOTO_JPEG_QUALITY. Stands in for object-fit: cover (dompdf has none)
+     * and keeps the PDF small: original uploads are never embedded. Data
+     * URIs also mean no file name ever reaches the PDF.
      */
-    private function normalizeAircraftTypeName(string $value): string
-    {
-        return mb_strtolower(preg_replace('/[\s\-]+/', '', trim($value)));
-    }
-
-    /**
-     * The full aircraft_speed_reference table, fetched once per PDF
-     * request and reused across every offer's lookup — there's no
-     * indexed way to run matchAircraftSpeedReference()'s normalized
-     * suffix comparison in SQL (SQLite has no built-in regex function),
-     * and at ~150 rows loading it once is cheaper than N queries anyway.
-     */
-    private function allAircraftSpeedReferences(): Collection
-    {
-        return $this->aircraftSpeedReferences ??= AircraftSpeedReference::all();
-    }
-
-    /**
-     * "2.41m W × 1.85m H × 8.31m L · Baggage: 3.85m³" — one line combining
-     * whichever of width/height/length/baggage are actually set
-     * (cabin_volume_m3 is deliberately left out: it's derivable from the
-     * three dimensions and the line is already dense enough). No leading
-     * "Cabin:" — the PDF puts that as its own label above this line (see
-     * .detail-label in quotes/pdf.blade.php) rather than inline here.
-     * Seats stays a separate field entirely — see buildOfferForPdf().
-     */
-    private function buildCabinSummary(?AircraftSpeedReference $reference): ?string
-    {
-        if ($reference === null) {
-            return null;
-        }
-
-        $dimension = fn (?string $value, string $axis) => $value !== null
-            ? number_format((float) $value, 2).'m '.$axis
-            : null;
-
-        $dimensions = array_filter([
-            $dimension($reference->cabin_width_m, 'W'),
-            $dimension($reference->cabin_height_m, 'H'),
-            $dimension($reference->cabin_length_m, 'L'),
-        ]);
-
-        $parts = [];
-
-        if ($dimensions !== []) {
-            $parts[] = implode(' × ', $dimensions);
-        }
-
-        if ($reference->baggage_capacity_m3 !== null) {
-            $parts[] = 'Baggage: '.number_format((float) $reference->baggage_capacity_m3, 2).'m³';
-        }
-
-        return $parts === [] ? null : implode(' · ', $parts);
-    }
-
-    /**
-     * Embeds a Tail photo as a base64 data URI, center-cropped and
-     * resampled to a fixed PHOTO_WIDTH x PHOTO_HEIGHT so every photo across
-     * every option — regardless of the original upload's dimensions or
-     * aspect ratio — displays at the exact same size with no stretching.
-     * This is what stands in for `object-fit: cover`, which dompdf doesn't
-     * support (see the PHOTO_WIDTH/HEIGHT doc comment); the crop itself
-     * still runs at 2x the display size so it stays sharp once placed in
-     * the PDF.
-     *
-     * Rendering everything down to a fixed-size JPEG here also shrinks the
-     * PDF considerably compared to embedding original uploads untouched
-     * (a two-photo, one-option PDF dropped from ~2.3MB to a few hundred KB
-     * in testing).
-     */
-    private function croppedPhotoDataUri(?string $storagePath): ?string
+    private function croppedPhotoDataUri(?string $storagePath, int $boxWidth, int $boxHeight): ?string
     {
         if ($storagePath === null) {
             return null;
         }
 
-        $absolutePath = storage_path('app/public/'.$storagePath);
+        // Via the disk (root: storage/app/public) so it reads the same
+        // files the resolver checked for.
+        $absolutePath = Storage::disk('public')->path($storagePath);
 
-        if (! is_file($absolutePath)) {
-            return null;
-        }
-
-        $info = @getimagesize($absolutePath);
-
-        if ($info === false) {
+        if (! is_file($absolutePath) || ($info = @getimagesize($absolutePath)) === false) {
             return null;
         }
 
@@ -794,11 +825,10 @@ class QuoteRequestController extends Controller
             return null;
         }
 
-        $targetRatio = self::PHOTO_WIDTH / self::PHOTO_HEIGHT;
-        $sourceRatio = $sourceWidth / $sourceHeight;
+        // Centre-crop to the box ratio...
+        $targetRatio = $boxWidth / $boxHeight;
 
-        // Center-crop the source down to the target aspect ratio first...
-        if ($sourceRatio > $targetRatio) {
+        if ($sourceWidth / $sourceHeight > $targetRatio) {
             $cropHeight = $sourceHeight;
             $cropWidth = (int) round($sourceHeight * $targetRatio);
             $cropX = (int) round(($sourceWidth - $cropWidth) / 2);
@@ -810,10 +840,9 @@ class QuoteRequestController extends Controller
             $cropY = (int) round(($sourceHeight - $cropHeight) / 2);
         }
 
-        // ...then resample that crop down to the final size (2x for
-        // sharpness at the PDF's actual print/render resolution).
-        $renderWidth = self::PHOTO_WIDTH * 2;
-        $renderHeight = self::PHOTO_HEIGHT * 2;
+        // ...then resample to 2x the box (never upscale beyond the crop).
+        $renderWidth = min($boxWidth * self::PHOTO_SCALE, $cropWidth);
+        $renderHeight = (int) round($renderWidth / $targetRatio);
 
         $destination = imagecreatetruecolor($renderWidth, $renderHeight);
         imagecopyresampled(
@@ -823,7 +852,7 @@ class QuoteRequestController extends Controller
         );
 
         ob_start();
-        imagejpeg($destination, null, 82);
+        imagejpeg($destination, null, self::PHOTO_JPEG_QUALITY);
         $bytes = ob_get_clean();
 
         imagedestroy($source);

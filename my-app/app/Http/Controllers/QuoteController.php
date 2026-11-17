@@ -76,6 +76,13 @@ class QuoteController extends Controller
                 [$offers, $quoteRequestData] = $this->presentQuote($quoteRequest, $presenter, $scheduleResolver);
             }
         } elseif ($tripId !== '') {
+            // Which step was running when something threw — only a failure
+            // inside the mailbox search is an IMAP problem; anything else
+            // (saving offers, building the page) used to be reported as
+            // one too, which sent people to check IMAP settings that were
+            // fine. The real exception is always in the log either way.
+            $stage = 'saving';
+
             try {
                 $quoteRequest = $this->resolveQuoteRequest($tripId);
 
@@ -84,7 +91,9 @@ class QuoteController extends Controller
                 $pulled = ! $viewOnly || $quoteRequest->wasRecentlyCreated;
 
                 if ($pulled) {
+                    $stage = 'mailbox';
                     $result = $searcher->search($tripId);
+                    $stage = 'saving';
                     $emails = $result['emails'];
                     $totalMatches = $result['total_matches'];
                     $truncated = $result['truncated'];
@@ -97,10 +106,13 @@ class QuoteController extends Controller
             } catch (Throwable $e) {
                 Log::error('quotes: email pull failed', [
                     'trip_id' => $tripId,
+                    'stage' => $stage,
                     'message' => $e->getMessage(),
                 ]);
 
-                $searchError = 'Could not reach the mailbox. Check the IMAP settings and try again.';
+                $searchError = $stage === 'mailbox'
+                    ? 'Could not reach the mailbox. Check the IMAP settings and try again.'
+                    : 'The mailbox was reached, but the offers could not be saved or displayed. Details are in the application log.';
             }
         }
 

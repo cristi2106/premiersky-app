@@ -35,6 +35,7 @@ const form = useForm({
     wifi: props.tail.wifi ?? false,
     bed: props.tail.bed ?? false,
     entertainment_system: props.tail.entertainment_system ?? false,
+    galley: props.tail.galley ?? false,
     pets_allowed: props.tail.pets_allowed ?? false,
     smoking_allowed: props.tail.smoking_allowed ?? false,
     photo_1: null,
