@@ -5,6 +5,8 @@ use App\Http\Controllers\Auth\ConfirmablePasswordController;
 use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
+use App\Http\Controllers\WebAuthn\PasskeyController;
+use App\Http\Controllers\WebAuthn\WebAuthnLoginController;
 use Illuminate\Support\Facades\Route;
 
 // Submitting the login form must always be judged on the credentials it
@@ -16,6 +18,16 @@ use Illuminate\Support\Facades\Route;
 // time so a bad password always fails visibly.
 // (LoginRequest::ensureIsNotRateLimited() already throttles per email+IP.)
 Route::post('login', [AuthenticatedSessionController::class, 'store']);
+
+// "Sign in with Face ID" (passkeys). Like POST /login these stay outside
+// 'guest' so a ceremony is always judged on its own signature. Throttled per
+// IP: 10 requests/minute is plenty for a human and stops scripted hammering.
+Route::middleware('throttle:10,1')->group(function () {
+    Route::post('webauthn/login/options', [WebAuthnLoginController::class, 'options'])
+        ->name('webauthn.login.options');
+    Route::post('webauthn/login', [WebAuthnLoginController::class, 'login'])
+        ->name('webauthn.login');
+});
 
 Route::middleware('guest')->group(function () {
     Route::get('login', [AuthenticatedSessionController::class, 'create'])
@@ -44,4 +56,19 @@ Route::middleware('auth')->group(function () {
 
     Route::post('logout', [AuthenticatedSessionController::class, 'destroy'])
         ->name('logout');
+
+    // Profile > "Face ID & passkeys"
+    Route::post('profile/passkeys/confirm-password', [PasskeyController::class, 'confirmPassword'])
+        ->middleware('throttle:6,1')
+        ->name('passkeys.confirm-password');
+
+    Route::middleware(['password.confirm', 'throttle:10,1'])->group(function () {
+        Route::post('profile/passkeys/options', [PasskeyController::class, 'options'])
+            ->name('passkeys.options');
+        Route::post('profile/passkeys', [PasskeyController::class, 'store'])
+            ->name('passkeys.store');
+    });
+
+    Route::delete('profile/passkeys', [PasskeyController::class, 'destroy'])
+        ->name('passkeys.destroy');
 });

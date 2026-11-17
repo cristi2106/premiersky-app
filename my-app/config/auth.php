@@ -63,8 +63,13 @@ return [
 
     'providers' => [
         'users' => [
-            'driver' => 'eloquent',
+            // 'eloquent-webauthn' (laragear/webauthn) = the normal Eloquent
+            // provider plus passkey (Face ID / Touch ID) assertions. With
+            // password_fallback the email+password login works exactly as
+            // before for any request that is not a passkey assertion.
+            'driver' => 'eloquent-webauthn',
             'model' => env('AUTH_MODEL', User::class),
+            'password_fallback' => true,
         ],
 
         // 'users' => [
