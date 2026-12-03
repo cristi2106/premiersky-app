@@ -5,11 +5,14 @@ import DangerButton from '@/Components/DangerButton.vue';
 import EmptyState from '@/Components/EmptyState.vue';
 import Modal from '@/Components/Modal.vue';
 import Pagination from '@/Components/Pagination.vue';
+import PdfActions from '@/Components/PdfActions.vue';
 import PrimaryLinkButton from '@/Components/PrimaryLinkButton.vue';
 import SecondaryButton from '@/Components/SecondaryButton.vue';
 import SwipeableListItem from '@/Components/SwipeableListItem.vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
+import { Pencil, Trash2 } from 'lucide-vue-next';
 import { ref } from 'vue';
+import { signatureStatusLabel, signatureStatusVariant } from '@/utils/signatureStatus';
 
 const props = defineProps({
     contracts: {
@@ -76,24 +79,26 @@ const deleteContract = () => {
         </div>
 
         <template v-else>
-            <!-- Desktop table -->
-            <div class="card mt-6 hidden overflow-hidden sm:block">
+            <!-- Desktop table (sm and up). Compact rows with small buttons:
+                 icon only, with a tooltip, below 1440px; icon + label above.
+                 Phones get the stacked cards below instead, with 44px targets. -->
+            <div class="card mt-6 hidden overflow-x-auto sm:block">
                 <table class="min-w-full divide-y divide-gray-200">
                     <thead class="bg-gray-50">
                         <tr>
-                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+                            <th scope="col" class="px-4 py-2 text-left text-xs font-medium uppercase tracking-wide text-gray-500 xl:px-5">
                                 Client
                             </th>
-                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+                            <th scope="col" class="px-4 py-2 text-left text-xs font-medium uppercase tracking-wide text-gray-500 xl:px-5">
                                 Route
                             </th>
-                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+                            <th scope="col" class="px-4 py-2 text-left text-xs font-medium uppercase tracking-wide text-gray-500 xl:px-5">
                                 Flight Date
                             </th>
-                            <th scope="col" class="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+                            <th scope="col" class="px-4 py-2 text-left text-xs font-medium uppercase tracking-wide text-gray-500 xl:px-5">
                                 Status
                             </th>
-                            <th scope="col" class="relative px-6 py-3">
+                            <th scope="col" class="relative px-4 py-2 xl:px-5">
                                 <span class="sr-only">Actions</span>
                             </th>
                         </tr>
@@ -104,39 +109,44 @@ const deleteContract = () => {
                             :key="contract.id"
                             class="transition-colors duration-150 ease-in-out hover:bg-gray-50"
                         >
-                            <td class="whitespace-nowrap px-6 py-4 text-sm font-medium text-gray-900">
+                            <td class="px-4 py-1.5 text-sm xl:px-5 max-w-[14rem] truncate font-medium text-gray-900" :title="contract.client_name">
                                 {{ contract.client_name }}
                             </td>
-                            <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-600">
+                            <td class="px-4 py-1.5 text-sm xl:px-5 whitespace-nowrap text-gray-600">
                                 {{ routeLabel(contract) }}
                             </td>
-                            <td class="whitespace-nowrap px-6 py-4 text-sm text-gray-600">
+                            <td class="px-4 py-1.5 text-sm xl:px-5 whitespace-nowrap text-gray-600">
                                 {{ contract.flight_date || '—' }}
                             </td>
-                            <td class="whitespace-nowrap px-6 py-4 text-sm">
-                                <Badge :variant="statusVariant(contract.status)">{{ contract.status }}</Badge>
+                            <td class="px-4 py-1.5 text-sm xl:px-5 whitespace-nowrap">
+                                <div class="flex flex-nowrap items-center gap-1">
+                                    <Badge :variant="statusVariant(contract.status)">{{ contract.status }}</Badge>
+                                    <Badge :variant="signatureStatusVariant(contract.signature_status)">{{ signatureStatusLabel(contract.signature_status) }}</Badge>
+                                </div>
                             </td>
-                            <td class="whitespace-nowrap px-6 py-4 text-right text-sm font-medium">
-                                <a
-                                    :href="route('contracts.pdf', contract.id)"
-                                    target="_blank"
-                                    class="text-accent-600 hover:text-accent-700"
+                            <td class="px-4 py-1.5 text-sm xl:px-5 whitespace-nowrap">
+                                <PdfActions
+                                    :url="route('contracts.pdf', contract.id)"
+                                    preview
+                                    compact
+                                    class="justify-end"
+                                    v-slot="{ buttonClass, labelClass, iconClass }"
                                 >
-                                    PDF
-                                </a>
-                                <Link
-                                    :href="route('contracts.edit', contract.id)"
-                                    class="ml-4 text-accent-600 hover:text-accent-700"
-                                >
-                                    Edit
-                                </Link>
-                                <button
-                                    type="button"
-                                    class="-my-1 ml-4 cursor-pointer rounded-lg px-2 py-1 text-red-600 transition duration-150 ease-in-out hover:bg-red-50 hover:text-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
-                                    @click="confirmDeletion(contract)"
-                                >
-                                    Delete
-                                </button>
+                                    <Link :href="route('contracts.edit', contract.id)" :class="buttonClass" title="Edit">
+                                        <Pencil :class="iconClass" aria-hidden="true" />
+                                        <span :class="labelClass">Edit</span>
+                                    </Link>
+                                    <button
+                                        v-if="contract.signature_status !== 'signed'"
+                                        type="button"
+                                        :class="[buttonClass, '!border-red-200 !text-red-700 hover:!bg-red-50 focus-visible:!ring-red-500']"
+                                        title="Delete"
+                                        @click="confirmDeletion(contract)"
+                                    >
+                                        <Trash2 :class="iconClass" aria-hidden="true" />
+                                        <span :class="labelClass">Delete</span>
+                                    </button>
+                                </PdfActions>
                             </td>
                         </tr>
                     </tbody>
@@ -155,7 +165,10 @@ const deleteContract = () => {
                         <p class="text-sm font-medium text-gray-900">
                             {{ contract.client_name }}
                         </p>
-                        <Badge :variant="statusVariant(contract.status)">{{ contract.status }}</Badge>
+                        <div class="flex shrink-0 flex-wrap justify-end gap-1">
+                            <Badge :variant="statusVariant(contract.status)">{{ contract.status }}</Badge>
+                            <Badge :variant="signatureStatusVariant(contract.signature_status)">{{ signatureStatusLabel(contract.signature_status) }}</Badge>
+                        </div>
                     </div>
 
                     <dl class="mt-2 space-y-1 text-sm text-gray-600">
@@ -169,14 +182,19 @@ const deleteContract = () => {
                         </div>
                     </dl>
 
-                    <div class="mt-4 flex justify-end gap-4 text-sm font-medium">
-                        <a :href="route('contracts.pdf', contract.id)" target="_blank" class="text-accent-600 hover:text-accent-700">
-                            PDF
-                        </a>
-                        <Link :href="route('contracts.edit', contract.id)" class="text-accent-600 hover:text-accent-700">
-                            Edit
+                    <!-- Same actions as the desktop row, as one equal-width bar. -->
+                    <PdfActions
+                        :url="route('contracts.pdf', contract.id)"
+                        preview
+                        fill
+                        class="mt-4"
+                        v-slot="{ buttonClass, iconClass }"
+                    >
+                        <Link :href="route('contracts.edit', contract.id)" :class="buttonClass">
+                            <Pencil :class="iconClass" aria-hidden="true" />
+                            <span>Edit</span>
                         </Link>
-                    </div>
+                    </PdfActions>
                 </SwipeableListItem>
             </div>
         </template>

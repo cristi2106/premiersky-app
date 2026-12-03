@@ -6,6 +6,7 @@ import DangerButton from '@/Components/DangerButton.vue';
 import EmptyState from '@/Components/EmptyState.vue';
 import InputLabel from '@/Components/InputLabel.vue';
 import Modal from '@/Components/Modal.vue';
+import PdfActions from '@/Components/PdfActions.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
 import QuoteHistoryList from '@/Components/QuoteHistoryList.vue';
 import QuoteOfferCard from '@/Components/QuoteOfferCard.vue';
@@ -310,13 +311,9 @@ const pdfHint = computed(() => {
     return null;
 });
 
-const generatePdf = () => {
-    if (pdfHint.value || !props.quoteRequest) {
-        return;
-    }
-
-    window.open(route('quote-requests.pdf', props.quoteRequest.id), '_blank');
-};
+// Download / Share / Open for the quote PDF: see PdfActions. Shown only
+// once the quote is complete enough to render (pdfHint is null).
+const quotePdfUrl = computed(() => (props.quoteRequest ? route('quote-requests.pdf', props.quoteRequest.id) : null));
 
 // --- Manually-added offers ---
 //
@@ -515,16 +512,20 @@ const hasActiveQuote = computed(() => props.tripId !== '' || props.quoteRequest 
                             </SearchableSelect>
                         </div>
 
-                        <div class="text-right">
-                            <PrimaryButton
-                                type="button"
-                                :class="{ 'opacity-25': pdfHint !== null }"
-                                :disabled="pdfHint !== null"
-                                @click="generatePdf"
-                            >
-                                Generate PDF
-                            </PrimaryButton>
-                            <p v-if="pdfHint" class="mt-1 text-xs text-gray-500">{{ pdfHint }}</p>
+                        <div class="flex flex-col items-end">
+                            <PdfActions
+                                v-if="pdfHint === null && quotePdfUrl"
+                                :url="quotePdfUrl"
+                                preview
+                                primary
+                                class="justify-end"
+                            />
+                            <template v-else>
+                                <PrimaryButton type="button" class="min-h-[44px] opacity-25" disabled>
+                                    Download
+                                </PrimaryButton>
+                                <p v-if="pdfHint" class="mt-1 text-xs text-gray-500">{{ pdfHint }}</p>
+                            </template>
                         </div>
                     </div>
                 </div>

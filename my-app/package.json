@@ -20,6 +20,7 @@
         "vue": "^3.4.0"
     },
     "dependencies": {
-        "@laragear/webpass": "^2.1.2"
+        "@laragear/webpass": "^2.1.2",
+        "signature_pad": "5.1.4"
     }
 }

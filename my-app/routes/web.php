@@ -5,6 +5,9 @@ use App\Http\Controllers\AircraftSpeedReferencePhotoController;
 use App\Http\Controllers\AirportController;
 use App\Http\Controllers\ClientController;
 use App\Http\Controllers\ContractController;
+use App\Http\Controllers\ContractSignatureController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\PublicSigningController;
 use App\Http\Controllers\FlightCalculatorController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\QuoteController;
@@ -15,6 +18,16 @@ use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
 Route::redirect('/', '/dashboard');
+
+// Public e-signature pages — no login. Kept outside the auth group and
+// isolated in PublicSigningController (see its doc comment). CSRF comes from
+// the "web" group like every other form.
+Route::prefix('sign/{token}')->name('signing.')->where(['token' => '[A-Za-z0-9]{1,128}'])->group(function () {
+    Route::get('/', [PublicSigningController::class, 'show'])->middleware('throttle:signing-view')->name('show');
+    Route::post('/', [PublicSigningController::class, 'sign'])->middleware('throttle:signing-submit')->name('sign');
+    Route::get('contract.pdf', [PublicSigningController::class, 'pdf'])->middleware('throttle:signing-view')->name('pdf');
+    Route::get('signed.pdf', [PublicSigningController::class, 'signedPdf'])->middleware('throttle:signing-view')->name('signed-pdf');
+});
 
 Route::middleware('auth')->group(function () {
     Route::get('/dashboard', function () {
@@ -44,6 +57,13 @@ Route::middleware('auth')->group(function () {
     Route::post('flight-calculator/calculate', [FlightCalculatorController::class, 'calculate'])->name('flight-calculator.calculate');
 
     Route::get('contracts/{contract}/pdf', [ContractController::class, 'pdf'])->name('contracts.pdf');
+    Route::post('contracts/{contract}/signature-requests', [ContractSignatureController::class, 'store'])->name('contracts.signature-requests.store');
+    Route::delete('contracts/{contract}/signature-requests/active', [ContractSignatureController::class, 'destroy'])->name('contracts.signature-requests.cancel');
+    Route::get('contracts/{contract}/signed-pdf', [ContractSignatureController::class, 'signedPdf'])->name('contracts.signed-pdf');
+    Route::get('contracts/{contract}/signature-image', [ContractSignatureController::class, 'signatureImage'])->name('contracts.signature-image');
+
+    Route::post('notifications/{id}/read', [NotificationController::class, 'read'])->name('notifications.read');
+    Route::post('notifications/read-all', [NotificationController::class, 'readAll'])->name('notifications.read-all');
     Route::resource('contracts', ContractController::class)->except('show');
 
     Route::get('tails/search', [TailController::class, 'search'])->name('tails.search');

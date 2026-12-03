@@ -1,6 +1,7 @@
 <script setup>
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import ContractLegRow from '@/Components/ContractLegRow.vue';
+import ContractSignaturePanel from '@/Components/ContractSignaturePanel.vue';
 import InputError from '@/Components/InputError.vue';
 import InputLabel from '@/Components/InputLabel.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
@@ -19,7 +20,13 @@ const props = defineProps({
         type: String,
         default: null,
     },
+    signing: {
+        type: Object,
+        required: true,
+    },
 });
+
+const locked = computed(() => props.signing.locked);
 
 const emptyLeg = () => ({
     departure_airport_id: null,
@@ -98,7 +105,29 @@ const submit = () => {
             {{ status }}
         </div>
 
+        <ContractSignaturePanel
+            class="mb-6 max-w-4xl"
+            :contract-id="contract.id"
+            :reference="contract.reference_number"
+            :signing="signing"
+        />
+
+        <div
+            v-if="locked"
+            class="mb-6 max-w-4xl rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700"
+        >
+            This contract has been signed and is locked. Its details below are read-only.
+        </div>
+
+        <div
+            v-else-if="signing.active"
+            class="mb-6 max-w-4xl rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+        >
+            A signing link is active. Saving changes will cancel it and you'll need to send a new one.
+        </div>
+
         <form class="max-w-4xl space-y-6" @submit.prevent="submit">
+            <fieldset :disabled="locked" class="m-0 min-w-0 space-y-6 border-0 p-0">
             <div class="card p-6">
                 <h2 class="text-sm font-semibold text-gray-900">Contract Details</h2>
 
@@ -261,6 +290,8 @@ const submit = () => {
                 </div>
             </div>
 
+            </fieldset>
+
             <div class="flex items-center justify-end gap-4">
                 <Link
                     :href="route('contracts.index')"
@@ -270,6 +301,7 @@ const submit = () => {
                 </Link>
 
                 <PrimaryButton
+                    v-if="!locked"
                     :loading="form.processing"
                 >
                     Save Contract

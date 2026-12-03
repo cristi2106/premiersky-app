@@ -18,7 +18,7 @@ const codespaceHmr = process.env.CODESPACE_NAME
 export default defineConfig({
     plugins: [
         laravel({
-            input: 'resources/js/app.js',
+            input: ['resources/js/app.js', 'resources/js/signing.js', 'resources/css/signing.css'],
             refresh: true,
         }),
         vue({

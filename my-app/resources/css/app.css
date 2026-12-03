@@ -117,4 +117,38 @@
     }
 }
 
+/*
+ * Compact leg fields (ContractLegRow's Date / ETD / PAX row) on phones:
+ * the three share one line, so drop what takes width without adding
+ * information. The native iPhone date picker still opens on tap; Android
+ * Chrome opens its picker on tap without the icon too.
+ */
+@media (max-width: 639px) {
+    .leg-field {
+        min-width: 0;
+    }
+    /* iOS gives date inputs an intrinsic width and centres the value. */
+    .leg-field[type='date'] {
+        -webkit-appearance: none;
+        appearance: none;
+        text-align: left;
+    }
+    .leg-field::-webkit-date-and-time-value {
+        text-align: left;
+        margin: 0;
+    }
+    .leg-field::-webkit-calendar-picker-indicator {
+        display: none;
+    }
+    .leg-field::-webkit-inner-spin-button,
+    .leg-field::-webkit-outer-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+    .leg-field[type='number'] {
+        -moz-appearance: textfield;
+        appearance: textfield;
+    }
+}
+
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';

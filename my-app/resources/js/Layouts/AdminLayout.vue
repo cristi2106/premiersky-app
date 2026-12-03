@@ -6,6 +6,7 @@ import ApplicationLogo from '@/Components/ApplicationLogo.vue';
 import BottomNav from '@/Components/BottomNav.vue';
 import Dropdown from '@/Components/Dropdown.vue';
 import DropdownLink from '@/Components/DropdownLink.vue';
+import NotificationBell from '@/Components/NotificationBell.vue';
 import SidebarNav from '@/Components/SidebarNav.vue';
 import Toast from '@/Components/Toast.vue';
 
@@ -187,6 +188,8 @@ const navigation = [
                         {{ title }}
                     </h1>
                 </div>
+
+                <NotificationBell />
 
                 <Dropdown align="right" width="48">
                     <template #trigger>

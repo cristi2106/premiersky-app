@@ -95,6 +95,8 @@ class QuoteRequestPdfTest extends TestCase
 
         $response->assertOk();
         $response->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('attachment; filename=Premier-Sky-Quote-', $response->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
     }
 
     public function test_unselected_offer_missing_a_price_does_not_block_generation(): void

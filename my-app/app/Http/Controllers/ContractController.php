@@ -7,8 +7,11 @@ use App\Models\Airport;
 use App\Models\AircraftSpeedReference;
 use App\Models\Contract;
 use App\Models\ContractLeg;
+use App\Services\ContractDocument;
+use App\Services\ContractSigningService;
 use App\Services\FlightCalculator;
 use App\Services\SequentialReferenceGenerator;
+use App\Support\PdfResponse;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -24,13 +27,18 @@ class ContractController extends Controller
 {
     use RetriesOnReferenceCollision;
 
-    public function __construct(private readonly FlightCalculator $calculator) {}
+    public function __construct(
+        private readonly FlightCalculator $calculator,
+        private readonly ContractSigningService $signing,
+    ) {}
 
     /**
      * Display a listing of the resource.
      */
     public function index(): Response
     {
+        $this->signing->expireStale();
+
         $contracts = Contract::query()
             ->with(['client', 'legs.departureAirport', 'legs.arrivalAirport'])
             ->latest('id')
@@ -46,6 +54,7 @@ class ContractController extends Controller
                     'reference_number' => $contract->reference_number,
                     'client_name' => $contract->client->company_name ?? 'Untitled client',
                     'status' => $contract->status,
+                    'signature_status' => $contract->signature_status,
                     'flight_date' => $firstLeg?->flight_date?->format('Y-m-d'),
                     'departure_icao' => $firstLeg?->departureAirport?->icao_code,
                     'arrival_icao' => $lastLeg?->arrivalAirport?->icao_code,
@@ -95,9 +104,11 @@ class ContractController extends Controller
      */
     public function edit(Contract $contract): Response
     {
-        $contract->load(['legs.departureAirport', 'legs.arrivalAirport']);
+        $this->signing->expireStale($contract->id);
+        $contract->refresh()->load(['legs.departureAirport', 'legs.arrivalAirport']);
 
         return Inertia::render('Contracts/Edit', [
+            'signing' => $this->signingProps($contract),
             // Set when QuoteOfferController::generateContract() just
             // redirected here from the Quotes module — see its own doc
             // comment for why this landing page, specifically, is the
@@ -134,9 +145,16 @@ class ContractController extends Controller
      */
     public function update(Request $request, Contract $contract): RedirectResponse
     {
-        $data = $this->validated($request);
+        abort_if($contract->isLocked(), 403, 'This contract is signed and can no longer be edited.');
 
-        DB::transaction(function () use ($contract, $data) {
+        $data = $this->validated($request);
+        $linkCancelled = false;
+
+        DB::transaction(function () use ($contract, $data, &$linkCancelled) {
+            // The client signs a frozen snapshot; once the contract changes,
+            // an open link would be for an outdated version.
+            $linkCancelled = $this->signing->cancelActive($contract, 'contract_edited');
+
             $contract->update([
                 'client_id' => $data['client_id'],
                 'aircraft_speed_reference_id' => $data['aircraft_speed_reference_id'],
@@ -145,12 +163,19 @@ class ContractController extends Controller
                 'vat_percentage' => $data['vat_percentage'],
                 'special_information' => $data['special_information'] ?? null,
                 'cancellation_policy' => $data['cancellation_policy'] ?? null,
-                'status' => $data['status'],
+                'status' => $data['status'] ?? $contract->status,
             ]);
 
             $contract->legs()->delete();
             $this->saveLegs($contract, $data['legs']);
         });
+
+        if ($linkCancelled) {
+            return Redirect::route('contracts.edit', $contract)->with(
+                'error',
+                'Contract updated. The signing link was cancelled because the contract changed — send a new one.',
+            );
+        }
 
         return Redirect::route('contracts.index')->with('success', 'Contract updated.');
     }
@@ -160,6 +185,10 @@ class ContractController extends Controller
      */
     public function destroy(Contract $contract): RedirectResponse
     {
+        if ($contract->isLocked()) {
+            return Redirect::route('contracts.index')->with('error', 'Signed contracts cannot be deleted.');
+        }
+
         $contract->delete();
 
         return Redirect::route('contracts.index')->with('success', 'Contract deleted.');
@@ -170,15 +199,66 @@ class ContractController extends Controller
      */
     public function pdf(Contract $contract): SymfonyResponse
     {
-        $contract->load(['client', 'aircraft', 'legs.departureAirport', 'legs.arrivalAirport']);
+        // Once signed, "the PDF" is the signed original — never a re-render
+        // from live data that may have drifted (e.g. client address edits).
+        if ($contract->isLocked() && ($signed = $contract->signedSignatureRequest()->first())?->signed_pdf_path) {
+            return PdfResponse::fromDisk(
+                ContractSigningService::DISK,
+                $signed->signed_pdf_path,
+                ContractSigningService::filenameFor($signed->snapshotData(), signed: true),
+            );
+        }
 
-        $pdf = Pdf::loadView('contracts.pdf', ['contract' => $contract]);
+        $pdf = Pdf::loadView('contracts.pdf', ['doc' => ContractDocument::fromContract($contract)]);
 
-        // The reference number contains a "/" (e.g. "07-2026/01"), which
-        // Content-Disposition filenames can't — swap it for a dash here only.
-        $filenameSafeReference = str_replace('/', '-', $contract->reference_number);
+        return PdfResponse::make($pdf->output(), PdfResponse::filename('Contract', $contract->reference_number));
+    }
 
-        return $pdf->stream("charter-agreement-{$filenameSafeReference}.pdf");
+    /**
+     * Everything the Edit page's Signature panel needs.
+     */
+    private function signingProps(Contract $contract): array
+    {
+        $tz = config('app.display_timezone');
+        $fmt = fn ($dt) => $dt?->copy()->setTimezone($tz)->format('d M Y, H:i T');
+
+        $active = $contract->activeSignatureRequest()->first();
+        $signed = $contract->signedSignatureRequest()->first();
+        $last = $active ?? $signed ?? $contract->signatureRequests()->first();
+
+        return [
+            'status' => $contract->signature_status,
+            'locked' => $contract->isLocked(),
+            // Present only on the redirect right after creation (flashed once).
+            'new_link' => session('signing_link'),
+            'expiry_presets' => config('signing.expiry_presets'),
+            'default_expiry' => (string) config('signing.default_expiry_hours'),
+            'active' => $active ? [
+                'status' => $active->status,
+                'created_at' => $fmt($active->created_at),
+                'expires_at' => $fmt($active->expires_at),
+                'expires_at_iso' => $active->expires_at->toIso8601String(),
+                'first_viewed_at' => $fmt($active->first_viewed_at),
+                'last_viewed_at' => $fmt($active->last_viewed_at),
+                'view_count' => $active->view_count,
+            ] : null,
+            'last_closed' => (! $active && ! $signed && $last) ? [
+                'status' => $last->status,
+                'reason' => $last->cancel_reason,
+                'at' => $fmt($last->cancelled_at ?? $last->expires_at),
+            ] : null,
+            'signed' => $signed ? [
+                'signer_name' => $signed->signer_name,
+                'signed_at' => $fmt($signed->signed_at),
+                'signed_at_utc' => $signed->signed_at->copy()->utc()->format('Y-m-d H:i:s').' UTC',
+                'ip' => $signed->signer_ip,
+                'user_agent' => $signed->signer_user_agent,
+                'document_id' => $signed->documentId(),
+                'snapshot_hash' => $signed->snapshot_hash,
+                'signed_pdf_hash' => $signed->signed_pdf_hash,
+                'signature_url' => route('contracts.signature-image', $contract),
+            ] : null,
+        ];
     }
 
     /**

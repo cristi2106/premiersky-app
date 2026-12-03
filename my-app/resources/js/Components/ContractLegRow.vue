@@ -181,39 +181,51 @@ watch(
             </div>
 
             <!-- Date, ETD and Passengers share one row on every breakpoint —
-                 their own 3-column sub-grid rather than the 2-column grid
-                 the airports above use, so pax never falls onto a
-                 half-empty row of its own on desktop. -->
-            <div class="col-span-2 grid grid-cols-3 gap-3">
-                <div>
-                    <InputLabel :for="`leg-${legNumber}-date`" value="Flight Date" />
+                 their own sub-grid rather than the 2-column grid the
+                 airports above use, so pax never falls onto a half-empty
+                 row of its own on desktop. On phones the columns are sized
+                 to their content instead of equal thirds: Date gets the
+                 rest of the row (fits "31 Dec 2026"), ETD fits "23:45",
+                 PAX fits two digits — with short labels, 44px-tall fields,
+                 tighter padding and no picker icons (see .leg-field in
+                 app.css). Text stays 16px there so iOS doesn't zoom. -->
+            <div class="col-span-2 grid grid-cols-[minmax(0,1fr)_4.75rem_3.5rem] gap-2 sm:grid-cols-3 sm:gap-3">
+                <div class="min-w-0">
+                    <InputLabel :for="`leg-${legNumber}-date`">
+                        <span class="sm:hidden">Date</span><span class="hidden sm:inline">Flight Date</span>
+                    </InputLabel>
                     <TextInput
                         :id="`leg-${legNumber}-date`"
                         v-model="flightDate"
                         type="date"
-                        class="mt-1 block w-full"
+                        class="leg-field mt-1 block w-full max-sm:h-11 max-sm:px-2"
                     />
                     <InputError class="mt-2" :message="errors.flight_date" />
                 </div>
 
-                <div>
-                    <InputLabel :for="`leg-${legNumber}-time`" value="ETD (local)" />
+                <div class="min-w-0">
+                    <InputLabel :for="`leg-${legNumber}-time`">
+                        <span class="sm:hidden" title="Estimated time of departure, local time">ETD</span><span class="hidden sm:inline">ETD (local)</span>
+                    </InputLabel>
                     <TimeInput
                         :id="`leg-${legNumber}-time`"
                         v-model="departureTime"
-                        class="mt-1 block w-full"
+                        class="leg-field mt-1 block w-full max-sm:h-11 max-sm:px-2 max-sm:text-center"
                     />
                     <InputError class="mt-2" :message="errors.departure_time" />
                 </div>
 
-                <div>
-                    <InputLabel :for="`leg-${legNumber}-pax`" value="Passengers" />
+                <div class="min-w-0">
+                    <InputLabel :for="`leg-${legNumber}-pax`">
+                        <span class="sm:hidden">PAX</span><span class="hidden sm:inline">Passengers</span>
+                    </InputLabel>
                     <TextInput
                         :id="`leg-${legNumber}-pax`"
                         v-model="pax"
                         type="number"
                         min="1"
-                        class="mt-1 block w-full"
+                        inputmode="numeric"
+                        class="leg-field mt-1 block w-full max-sm:h-11 max-sm:px-2 max-sm:text-center"
                     />
                     <InputError class="mt-2" :message="errors.pax" />
                 </div>

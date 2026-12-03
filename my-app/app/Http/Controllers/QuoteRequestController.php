@@ -14,6 +14,7 @@ use App\Services\AvinodeQuoteEmailParser;
 use App\Services\FlightCalculator;
 use App\Services\OfferPhotoResolver;
 use App\Services\SequentialReferenceGenerator;
+use App\Support\PdfResponse;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -487,9 +488,7 @@ class QuoteRequestController extends Controller
 
         $this->stampPageNumbers($pdf);
 
-        $filenameSafeReference = str_replace('/', '-', $quoteRequest->quotation_reference);
-
-        return $pdf->stream("quotation-{$filenameSafeReference}.pdf");
+        return PdfResponse::make($pdf->output(), PdfResponse::filename('Quote', $quoteRequest->quotation_reference));
     }
 
     /**
