@@ -1,6 +1,7 @@
 <script setup>
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import ContractLegRow from '@/Components/ContractLegRow.vue';
+import ContractSignaturePanel from '@/Components/ContractSignaturePanel.vue';
 import InputError from '@/Components/InputError.vue';
 import InputLabel from '@/Components/InputLabel.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
@@ -15,7 +16,17 @@ const props = defineProps({
         type: Object,
         required: true,
     },
+    status: {
+        type: String,
+        default: null,
+    },
+    signing: {
+        type: Object,
+        required: true,
+    },
 });
+
+const locked = computed(() => props.signing.locked);
 
 const emptyLeg = () => ({
     departure_airport_id: null,
@@ -87,7 +98,36 @@ const submit = () => {
     <Head :title="`Edit Contract ${contract.reference_number}`" />
 
     <AdminLayout :title="`Edit Contract — ${contract.reference_number}`">
+        <div
+            v-if="status"
+            class="mb-6 max-w-4xl rounded-lg bg-green-50 px-4 py-3 text-sm font-medium text-green-700"
+        >
+            {{ status }}
+        </div>
+
+        <ContractSignaturePanel
+            class="mb-6 max-w-4xl"
+            :contract-id="contract.id"
+            :reference="contract.reference_number"
+            :signing="signing"
+        />
+
+        <div
+            v-if="locked"
+            class="mb-6 max-w-4xl rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700"
+        >
+            This contract has been signed and is locked. Its details below are read-only.
+        </div>
+
+        <div
+            v-else-if="signing.active"
+            class="mb-6 max-w-4xl rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800"
+        >
+            A signing link is active. Saving changes will cancel it and you'll need to send a new one.
+        </div>
+
         <form class="max-w-4xl space-y-6" @submit.prevent="submit">
+            <fieldset :disabled="locked" class="m-0 min-w-0 space-y-6 border-0 p-0">
             <div class="card p-6">
                 <h2 class="text-sm font-semibold text-gray-900">Contract Details</h2>
 
@@ -172,8 +212,8 @@ const submit = () => {
             <div class="card p-6">
                 <h2 class="text-sm font-semibold text-gray-900">Price</h2>
 
-                <div class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div>
+                <div class="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3">
+                    <div class="col-span-2 sm:col-span-1">
                         <InputLabel for="price" value="Price" />
                         <TextInput
                             id="price"
@@ -214,7 +254,7 @@ const submit = () => {
                         <InputError class="mt-2" :message="form.errors.vat_percentage" />
                     </div>
 
-                    <div class="flex items-end">
+                    <div class="col-span-2 flex items-end sm:col-span-3">
                         <p class="text-sm text-gray-700">{{ priceBreakdown }}</p>
                     </div>
                 </div>
@@ -250,6 +290,8 @@ const submit = () => {
                 </div>
             </div>
 
+            </fieldset>
+
             <div class="flex items-center justify-end gap-4">
                 <Link
                     :href="route('contracts.index')"
@@ -259,8 +301,8 @@ const submit = () => {
                 </Link>
 
                 <PrimaryButton
-                    :class="{ 'opacity-25': form.processing }"
-                    :disabled="form.processing"
+                    v-if="!locked"
+                    :loading="form.processing"
                 >
                     Save Contract
                 </PrimaryButton>

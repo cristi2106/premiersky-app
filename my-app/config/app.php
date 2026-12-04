@@ -68,6 +68,12 @@ return [
     'timezone' => 'UTC',
 
     /*
+    | Timezone used when *showing* stored UTC timestamps to staff and on
+    | generated documents (e.g. the e-signature audit line). Storage stays UTC.
+    */
+    'display_timezone' => env('APP_DISPLAY_TIMEZONE', 'Europe/Bucharest'),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------

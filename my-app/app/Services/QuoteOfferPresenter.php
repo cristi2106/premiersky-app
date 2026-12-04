@@ -12,8 +12,10 @@ use App\Models\QuoteOffer;
  */
 class QuoteOfferPresenter
 {
-    public function __construct(private readonly AvinodeQuoteEmailParser $parser)
-    {
+    public function __construct(
+        private readonly AvinodeQuoteEmailParser $parser,
+        private readonly OfferPhotoResolver $photos,
+    ) {
     }
 
     /**
@@ -28,13 +30,22 @@ class QuoteOfferPresenter
             (float) $offer->offered_price
         );
 
+        // Null (not 0.0) when a manually-created quote's reference offer
+        // hasn't been priced yet — see QuoteRequestController::store() —
+        // so the card can show "not set" and the sort/preview code can
+        // tell "free" apart from "zero".
+        $offeredPrice = $offer->offered_price !== null ? (float) $offer->offered_price : null;
+
+        $photos = $this->photos->resolve($offer);
+
         return [
             'id' => $offer->id,
             'avinode_request_id' => $offer->avinode_request_id,
             'operator_name' => $offer->operator_name,
             'aircraft_type' => $offer->aircraft_type,
             'aircraft_registration' => $offer->aircraft_registration,
-            'offered_price' => (float) $offer->offered_price,
+            'offered_price' => $offeredPrice,
+            'operator_price' => $offer->operator_price !== null ? (float) $offer->operator_price : null,
             'offered_currency' => $offer->offered_currency,
             'year_of_make' => $offer->year_of_make,
             'max_pax' => $offer->max_pax,
@@ -44,6 +55,21 @@ class QuoteOfferPresenter
             'commission_value' => $offer->commission_value !== null ? (float) $offer->commission_value : null,
             'final_price' => $offer->final_price !== null ? (float) $offer->final_price : null,
             'selected' => $offer->selected,
+            'catering' => $offer->catering,
+            // INTERNAL ONLY — which pictures the quote PDF will use for this
+            // offer and why (the label names a registration/operator, which
+            // the PDF must never show). See OfferPhotoResolver.
+            'photos' => [
+                'mode' => $photos['mode'],
+                'tail_id' => $photos['override_tail_id'],
+                'label' => $photos['label'],
+                'thumbs' => array_map(
+                    fn (?array $photo) => $photo === null ? null : '/storage/'.$photo['thumb'],
+                    $photos['slots']
+                ),
+            ],
+            'category' => $photos['category'],
+            'source' => $offer->source,
             // Local time only — see AvinodeQuoteEmailParser::extractDetailBlocks(),
             // which never captures the UTC figures the raw body also has.
             'itinerary' => $itinerary,

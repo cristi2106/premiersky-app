@@ -1,5 +1,6 @@
 <script setup>
 import AdminLayout from '@/Layouts/AdminLayout.vue';
+import AircraftTypePhotoManager from '@/Components/AircraftTypePhotoManager.vue';
 import InputError from '@/Components/InputError.vue';
 import InputLabel from '@/Components/InputLabel.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
@@ -32,8 +33,34 @@ const submit = () => {
 <template>
     <Head title="Edit Aircraft Type" />
 
-    <AdminLayout title="Edit Aircraft Type">
+    <AdminLayout title="Edit Aircraft Type" :breadcrumb="{ label: 'Database', route: 'database.index' }">
+        <!-- Each photo saves on its own (its own Save/Delete buttons),
+             independent of the details form below. Used in the quote PDF
+             and the offer cards whenever an offer has no better photo of
+             its own for that slot. -->
         <div class="card max-w-xl p-6">
+            <h2 class="text-base font-semibold text-gray-900">Photos</h2>
+            <p class="mt-1 text-sm text-gray-500">
+                Used for quotes when an offer's aircraft has no photo of its own.
+            </p>
+
+            <div class="mt-5 space-y-8">
+                <AircraftTypePhotoManager
+                    :aircraft-speed-reference-id="props.aircraftSpeedReference.id"
+                    :slot-number="1"
+                    title="Exterior photo"
+                    :photo-url="props.aircraftSpeedReference.photo_url"
+                />
+                <AircraftTypePhotoManager
+                    :aircraft-speed-reference-id="props.aircraftSpeedReference.id"
+                    :slot-number="2"
+                    title="Cabin photo"
+                    :photo-url="props.aircraftSpeedReference.cabin_photo_url"
+                />
+            </div>
+        </div>
+
+        <div class="card mt-6 max-w-xl p-6">
             <form class="space-y-6" @submit.prevent="submit">
                 <div>
                     <InputLabel for="type_name" value="Aircraft Type" />
@@ -148,8 +175,7 @@ const submit = () => {
                     </Link>
 
                     <PrimaryButton
-                        :class="{ 'opacity-25': form.processing }"
-                        :disabled="form.processing"
+                        :loading="form.processing"
                     >
                         Save Changes
                     </PrimaryButton>

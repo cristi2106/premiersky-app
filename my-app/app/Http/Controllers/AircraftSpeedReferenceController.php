@@ -21,13 +21,25 @@ class AircraftSpeedReferenceController extends Controller
         $search = trim((string) $request->query('search', ''));
 
         $aircraftSpeedReferences = AircraftSpeedReference::query()
-            ->select(['id', 'type_name'])
+            ->select([
+                'id', 'type_name', 'cruise_speed_knots', 'seating_capacity',
+                'cabin_length_m', 'cabin_width_m', 'cabin_height_m',
+            ])
+            ->with('photos')
             ->when($search !== '', function ($query) use ($search) {
                 $query->where('type_name', 'like', "%{$search}%");
             })
             ->orderBy('type_name')
             ->paginate(25)
-            ->withQueryString();
+            ->withQueryString()
+            ->through(fn (AircraftSpeedReference $type) => [
+                ...$type->only([
+                    'id', 'type_name', 'cruise_speed_knots', 'seating_capacity',
+                    'cabin_length_m', 'cabin_width_m', 'cabin_height_m',
+                ]),
+                // Exterior thumbnail, else the cabin one, else the placeholder.
+                'photo_thumb_url' => ($type->photoForSlot(1) ?? $type->photoForSlot(2))?->thumbnail_url,
+            ]);
 
         return Inertia::render('AircraftSpeedReferences/Index', [
             'aircraftSpeedReferences' => $aircraftSpeedReferences,
@@ -82,7 +94,7 @@ class AircraftSpeedReferenceController extends Controller
 
         AircraftSpeedReference::create($data);
 
-        return Redirect::route('aircraft-speed-references.index');
+        return Redirect::route('aircraft-speed-references.index')->with('success', 'Aircraft type created.');
     }
 
     /**
@@ -91,7 +103,11 @@ class AircraftSpeedReferenceController extends Controller
     public function edit(AircraftSpeedReference $aircraftSpeedReference): Response
     {
         return Inertia::render('AircraftSpeedReferences/Edit', [
-            'aircraftSpeedReference' => $aircraftSpeedReference,
+            'aircraftSpeedReference' => [
+                ...$aircraftSpeedReference->toArray(),
+                'photo_url' => $aircraftSpeedReference->photo_url,
+                'cabin_photo_url' => $aircraftSpeedReference->cabin_photo_url,
+            ],
         ]);
     }
 
@@ -104,7 +120,7 @@ class AircraftSpeedReferenceController extends Controller
 
         $aircraftSpeedReference->update($data);
 
-        return Redirect::route('aircraft-speed-references.index');
+        return Redirect::route('aircraft-speed-references.index')->with('success', 'Aircraft type updated.');
     }
 
     /**
@@ -114,7 +130,7 @@ class AircraftSpeedReferenceController extends Controller
     {
         $aircraftSpeedReference->delete();
 
-        return Redirect::route('aircraft-speed-references.index');
+        return Redirect::route('aircraft-speed-references.index')->with('success', 'Aircraft type deleted.');
     }
 
     /**

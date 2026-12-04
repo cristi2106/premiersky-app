@@ -1,52 +1,44 @@
 <?php
-    $legCount = $contract->legs->count();
-    $airportLabel = fn ($airport) => $airport->name . ' (' . ($airport->iata_code ?: $airport->icao_code) . ')';
-    $durationLabel = function (int $minutes) {
-        return sprintf('%dh %02dm', intdiv($minutes, 60), $minutes % 60);
-    };
-    $formatAmount = fn (float $amount) => number_format($amount, 0);
-    $vatPercentage = (float) $contract->vat_percentage;
-    $priceWithVat = (float) $contract->price * (1 + $vatPercentage / 100);
-    $totalLabel = 'Total ' . $formatAmount($priceWithVat) . ' ' . $contract->currency;
+    use App\Services\ContractDocument;
+
+    /**
+     * Renders from $doc — the plain array built by ContractDocument (either
+     * live from the contract, or a signature request's frozen snapshot), so
+     * the PDF a client downloads/signs is byte-for-byte driven by what they
+     * saw. $signature (optional) turns it into the signed version:
+     * ['image' => data-URI, 'name', 'signed_at_label', 'audit_line'].
+     */
+    $signature = $signature ?? null;
+    $legCount = count($doc['legs']);
+    $airportLabel = fn (array $airport) => ContractDocument::airportLabel($airport);
+    $durationLabel = fn (int $minutes) => ContractDocument::formatDuration($minutes);
+    $formatAmount = fn (float $amount) => ContractDocument::formatAmount($amount);
+    $vatPercentage = (float) $doc['vat_percentage'];
+    $priceWithVat = ContractDocument::totalWithVat($doc);
+    $totalLabel = 'Total ' . $formatAmount($priceWithVat) . ' ' . $doc['currency'];
     $priceBreakdownHtml = $vatPercentage > 0
-        ? e($formatAmount((float) $contract->price) . ' ' . $contract->currency . ' + VAT ' . rtrim(rtrim(number_format($vatPercentage, 2), '0'), '.') . '% = ') . '<span class="price-total-hero">' . e($totalLabel) . '</span>'
-        : e($formatAmount((float) $contract->price) . ' ' . $contract->currency);
-    $logoPath = resource_path('images/LOGO2023.png');
+        ? e($formatAmount((float) $doc['price']) . ' ' . $doc['currency'] . ' + VAT ' . ContractDocument::formatPercentage($vatPercentage) . '% = ') . '<span class="price-total-hero">' . e($totalLabel) . '</span>'
+        : e($formatAmount((float) $doc['price']) . ' ' . $doc['currency']);
+    $logoPath = resource_path('images/logo.png');
     $logoData = is_file($logoPath)
         ? 'data:image/png;base64,' . base64_encode(file_get_contents($logoPath))
         : null;
-    $termsPath = app_path('terms/terms_and_conditions.txt');
-    $termsContent = is_file($termsPath) ? trim(file_get_contents($termsPath)) : null;
-    $termsParagraphs = [];
-    if ($termsContent) {
-        foreach (preg_split('/\n\s*\n/', $termsContent) as $block) {
-            $block = trim($block, "\n");
-            if ($block === '') {
-                continue;
-            }
-            $lines = explode("\n", $block);
-            $firstLine = trim($lines[0]);
-            $isTitle = (bool) preg_match('/^[A-Z][A-Z0-9 ,.\'&\-]{3,}$/', $firstLine);
-            $isSectionHeading = (bool) preg_match('/^\d+\.\s+\S.*$/', $firstLine);
-            $isHeading = $isTitle || $isSectionHeading;
-            $bodyLines = array_values(array_filter(
-                array_map('trim', $isHeading ? array_slice($lines, 1) : $lines),
-                fn ($line) => $line !== ''
-            ));
-            $termsParagraphs[] = [
-                'heading' => $isHeading ? $firstLine : null,
-                'isTitle' => $isTitle,
-                'lines' => $bodyLines,
-            ];
-        }
-    }
+    $termsParagraphs = ContractDocument::termsParagraphs($doc['terms_text'] ?? null);
+    $generatedOn = \Carbon\CarbonImmutable::parse($doc['generated_at'])->setTimezone(config('app.display_timezone'))->format('d M Y');
 ?>
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
-    <title>Charter Agreement {{ $contract->reference_number }}</title>
+    <title>Charter Agreement {{ $doc['reference_number'] }}</title>
     <style>
+        :root {
+            /* Premier Sky brand accent, matched to the logo's wing color.
+               Referenced via var() below instead of hardcoded so future
+               color changes only need this one edit. */
+            --accent-gold: #873F1E;
+        }
+
         @page {
             margin: 90px 45px 90px 45px;
         }
@@ -121,8 +113,11 @@
         }
 
         .header-row .logo-cell img {
+            /* Only width is set here — logo.png is cropped tight to its
+               artwork (891x195), so height is left unset and scales
+               proportionally from that intrinsic ratio. A fixed height
+               alongside a fixed width previously stretched the logo. */
             width: 185px;
-            height: 74px;
             margin-bottom: 70px;
         }
 
@@ -200,7 +195,7 @@
 
         table.specs td.leg-label {
             font-weight: bold;
-            color: #9c7a2a;
+            color: var(--accent-gold);
             white-space: nowrap;
         }
 
@@ -258,7 +253,7 @@
         }
 
         .terms-block {
-            margin-top: 9px;
+            margin-top: 7px;
         }
 
         .terms-block:first-child {
@@ -266,7 +261,7 @@
         }
 
         .terms-block.has-heading {
-            margin-top: 20px;
+            margin-top: 15px;
         }
 
         .terms-block.has-heading:first-child {
@@ -275,7 +270,7 @@
 
         .terms-heading {
             font-weight: bold;
-            margin-bottom: 6px;
+            margin-bottom: 4px;
         }
 
         .terms-title {
@@ -287,7 +282,7 @@
         }
 
         .terms-line {
-            margin: 0 0 9px;
+            margin: 0 0 6px;
         }
 
         .terms-line:last-child {
@@ -349,8 +344,9 @@
         }
 
         .terms-header-row .terms-logo-cell img {
+            /* See .header-row .logo-cell img's comment — same reasoning,
+               height left unset so it scales proportionally. */
             width: 70px;
-            height: 28px;
         }
 
         .terms-header-row .terms-ref-cell {
@@ -392,6 +388,28 @@
             border-bottom: 1px solid #9ca3af;
         }
 
+        .signature-line-signed {
+            height: 44px;
+            position: relative;
+        }
+        .signature-image {
+            height: 42px;
+            max-width: 220px;
+        }
+        .signature-meta {
+            margin-top: 2px;
+            font-size: 8px;
+            color: #4b5563;
+        }
+        .audit-trail {
+            margin-top: 14px;
+            padding-top: 6px;
+            border-top: 1px solid #e5e7eb;
+            font-size: 7px;
+            line-height: 1.4;
+            color: #6b7280;
+            word-wrap: break-word;
+        }
         .signature-label {
             margin-top: 4px;
             font-size: 8px;
@@ -409,12 +427,10 @@
         <table class="terms-header-row">
             <tr>
                 <td class="terms-logo-cell">
-                    @if ($logoData)
-                        <img src="{{ $logoData }}" alt="Company logo">
-                    @endif
+                    @include('pdf.partials.logo')
                 </td>
                 <td class="terms-ref-cell">
-                    Contract Ref: {{ $contract->reference_number }}
+                    Contract Ref: {{ $doc['reference_number'] }}
                 </td>
             </tr>
         </table>
@@ -423,14 +439,12 @@
     <table class="header-row">
         <tr>
             <td class="logo-cell">
-                @if ($logoData)
-                    <div><img src="{{ $logoData }}" alt="Company logo"></div>
-                @endif
+                <div>@include('pdf.partials.logo')</div>
                 <h1 class="agreement-title">CHARTER AGREEMENT</h1>
             </td>
             <td class="meta-cell">
-                <div>Date Generated: {{ now()->format('d M Y') }}</div>
-                <div>Contract Ref: {{ $contract->reference_number }}</div>
+                <div>Date Generated: {{ $generatedOn }}</div>
+                <div>Contract Ref: {{ $doc['reference_number'] }}</div>
             </td>
         </tr>
     </table>
@@ -438,12 +452,12 @@
     <div class="section section-charterer">
         <div class="section-title">Charterer</div>
         <div class="box">
-            <div class="client-name">{{ $contract->client->company_name ?? 'Untitled client' }}</div>
-            @if ($contract->client->vat_code)
-                <div class="client-vat">VAT: {{ $contract->client->vat_code }}</div>
+            <div class="client-name">{{ $doc['client']['name'] }}</div>
+            @if ($doc['client']['vat_code'])
+                <div class="client-vat">VAT: {{ $doc['client']['vat_code'] }}</div>
             @endif
-            @if ($contract->client->address)
-                <div class="client-address">{{ $contract->client->address }}</div>
+            @if ($doc['client']['address'])
+                <div class="client-address">{{ $doc['client']['address'] }}</div>
             @endif
         </div>
     </div>
@@ -466,18 +480,18 @@
                 </tr>
             </thead>
             <tbody>
-                @foreach ($contract->legs as $index => $leg)
+                @foreach ($doc['legs'] as $index => $leg)
                     <tr>
                         @if ($legCount > 1)
                             <td class="leg-label">{{ $index + 1 }}</td>
                         @endif
-                        <td class="date-col">{{ $leg->flight_date->format('d M Y') }}</td>
-                        <td>{{ $airportLabel($leg->departureAirport) }}</td>
-                        <td>{{ $airportLabel($leg->arrivalAirport) }}</td>
-                        <td class="nowrap-col">{{ substr($leg->departure_time, 0, 5) }}</td>
-                        <td class="nowrap-col">{{ $leg->arrival_datetime->format('H:i') }}</td>
-                        <td class="nowrap-col">{{ $durationLabel($leg->flight_duration_minutes) }}</td>
-                        <td class="nowrap-col">{{ $leg->pax }}</td>
+                        <td class="date-col">{{ \Carbon\CarbonImmutable::parse($leg['flight_date'])->format('d M Y') }}</td>
+                        <td>{{ $airportLabel($leg['departure']) }}</td>
+                        <td>{{ $airportLabel($leg['arrival']) }}</td>
+                        <td class="nowrap-col">{{ $leg['departure_time'] }}</td>
+                        <td class="nowrap-col">{{ $leg['arrival_time'] }}</td>
+                        <td class="nowrap-col">{{ $durationLabel($leg['flight_duration_minutes']) }}</td>
+                        <td class="nowrap-col">{{ $leg['pax'] }}</td>
                     </tr>
                 @endforeach
             </tbody>
@@ -490,7 +504,7 @@
                 <td class="left-cell">
                     <div class="section-title">Aircraft</div>
                     <div class="box">
-                        <div class="aircraft-model">{{ $contract->aircraft->type_name }}</div>
+                        <div class="aircraft-model">{{ $doc['aircraft_type'] }}</div>
                     </div>
                 </td>
                 <td class="right-cell">
@@ -511,17 +525,17 @@
         </ul>
     </div>
 
-    @if ($contract->special_information)
+    @if ($doc['special_information'])
         <div class="section">
             <div class="section-title">Special Information</div>
-            <div class="text-block">{{ $contract->special_information }}</div>
+            <div class="text-block">{{ $doc['special_information'] }}</div>
         </div>
     @endif
 
-    @if ($contract->cancellation_policy)
+    @if ($doc['cancellation_policy'])
         <div class="section">
             <div class="section-title">Cancellation Policy</div>
-            <div class="text-block">{{ $contract->cancellation_policy }}</div>
+            <div class="text-block">{{ $doc['cancellation_policy'] }}</div>
         </div>
     @endif
 
@@ -531,8 +545,16 @@
         <table class="signatures">
             <tr>
                 <td class="left-cell">
-                    <div class="signature-line"></div>
-                    <div class="signature-label">Charterer Signature</div>
+                    @if ($signature)
+                        <div class="signature-line signature-line-signed">
+                            <img class="signature-image" src="{{ $signature['image'] }}" alt="Charterer signature">
+                        </div>
+                        <div class="signature-label">Charterer Signature</div>
+                        <div class="signature-meta">{{ $signature['name'] }} &middot; {{ $signature['signed_at_label'] }}</div>
+                    @else
+                        <div class="signature-line"></div>
+                        <div class="signature-label">Charterer Signature</div>
+                    @endif
                 </td>
                 <td class="right-cell">
                     <div class="signature-line"></div>
@@ -565,5 +587,8 @@
         </div>
     </div>
 
+    @if ($signature)
+        <div class="audit-trail">{{ $signature['audit_line'] }}</div>
+    @endif
 </body>
 </html>
