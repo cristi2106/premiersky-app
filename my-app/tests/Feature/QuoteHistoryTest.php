@@ -9,6 +9,7 @@ use App\Models\QuoteOffer;
 use App\Models\QuoteRequest;
 use App\Models\User;
 use App\Services\QuoteEmailSearcher;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
 use Tests\TestCase;
@@ -37,6 +38,24 @@ class QuoteHistoryTest extends TestCase
         $mock = Mockery::mock(QuoteEmailSearcher::class);
         $mock->shouldNotReceive('search');
         $this->app->instance(QuoteEmailSearcher::class, $mock);
+    }
+
+    /**
+     * Whether the database lets two trip IDs differ only by case. SQLite
+     * does; MySQL/MariaDB with a case-insensitive collation (utf8mb4_unicode_ci,
+     * which dev and production use) treat them as equal, so the unique index
+     * rejects the second one and legacy case-variant duplicates can't exist.
+     */
+    private function databaseAllowsCaseVariantTripIds(): bool
+    {
+        return ! in_array(QuoteRequest::query()->getConnection()->getDriverName(), ['mysql', 'mariadb'], true);
+    }
+
+    private function skipUnlessCaseVariantDuplicatesCanExist(): void
+    {
+        if (! $this->databaseAllowsCaseVariantTripIds()) {
+            $this->markTestSkipped('The database\'s unique index on avinode_trip_id is case-insensitive, so legacy case-variant duplicates cannot exist here.');
+        }
     }
 
     private function mockSearcherReturning(string $tripId, array $emails): void
@@ -252,8 +271,26 @@ class QuoteHistoryTest extends TestCase
 
         $response->assertInertia(fn ($page) => $page->where('tripId', 'MIXEDUP'));
 
-        $this->assertDatabaseHas('quote_requests', ['avinode_trip_id' => 'MIXEDUP']);
-        $this->assertDatabaseMissing('quote_requests', ['avinode_trip_id' => 'MixedUp']);
+        // Compared in PHP: a case-insensitive database collation would match
+        // 'MixedUp' against the stored 'MIXEDUP' in a WHERE clause.
+        $this->assertSame(['MIXEDUP'], QuoteRequest::pluck('avinode_trip_id')->all());
+    }
+
+    /**
+     * On MySQL/MariaDB the unique index itself refuses a trip ID that differs
+     * from an existing one only by case: the database backs up the
+     * normalization, so case-variant duplicates can't come back.
+     */
+    public function test_the_database_rejects_a_case_variant_duplicate_trip_id(): void
+    {
+        if ($this->databaseAllowsCaseVariantTripIds()) {
+            $this->markTestSkipped('This database compares trip IDs case-sensitively.');
+        }
+
+        QuoteRequest::create(['avinode_trip_id' => 'CASE1', 'status' => 'pending']);
+
+        $this->expectException(UniqueConstraintViolationException::class);
+        QuoteRequest::create(['avinode_trip_id' => 'case1', 'status' => 'pending']);
     }
 
     /**
@@ -283,6 +320,7 @@ class QuoteHistoryTest extends TestCase
      */
     public function test_history_collapses_legacy_case_variant_duplicates_into_one_row(): void
     {
+        $this->skipUnlessCaseVariantDuplicatesCanExist();
         $this->mockSearcherNeverCalled();
 
         $older = QuoteRequest::create(['avinode_trip_id' => 'DUPE1', 'status' => 'pending']);
@@ -343,6 +381,7 @@ class QuoteHistoryTest extends TestCase
      */
     public function test_deleting_a_trip_also_removes_legacy_case_variant_duplicates(): void
     {
+        $this->skipUnlessCaseVariantDuplicatesCanExist();
         $canonical = QuoteRequest::create(['avinode_trip_id' => 'DUPKILL', 'status' => 'offers_received']);
         $canonical->offers()->create([
             'operator_name' => 'Test Air',

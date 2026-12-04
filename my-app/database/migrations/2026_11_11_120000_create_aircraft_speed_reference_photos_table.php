@@ -16,8 +16,10 @@ return new class extends Migration
     {
         Schema::create('aircraft_speed_reference_photos', function (Blueprint $table) {
             $table->id();
+            // Explicit constraint name: the generated one is 68 characters,
+            // over MySQL/MariaDB's 64-character identifier limit.
             $table->foreignId('aircraft_speed_reference_id')
-                ->constrained('aircraft_speed_reference')
+                ->constrained('aircraft_speed_reference', 'id', 'asr_photos_asr_id_foreign')
                 ->cascadeOnDelete();
             $table->string('path');            // large version (max 1600px wide)
             $table->string('thumbnail_path');  // small version for lists
