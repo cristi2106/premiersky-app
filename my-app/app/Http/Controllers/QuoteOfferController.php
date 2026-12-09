@@ -330,12 +330,12 @@ class QuoteOfferController extends Controller
     }
 
     /**
-     * A single leg spec parsed from whichever offer TripScheduleResolver
-     * picks — the email-pulled path's existing behavior, unchanged, just
-     * returning the same shape legSpecsFromQuoteRequestLegs() does so
-     * generateContract() can treat both sources identically. Null when
-     * there's nothing confident enough to build even one leg from — see
-     * the inline check below for why.
+     * Every leg parsed from whichever offer TripScheduleResolver picks, in
+     * flight order — the same shape legSpecsFromQuoteRequestLegs()
+     * returns, so generateContract() can treat both sources identically.
+     * A single-leg email produces exactly the one leg it always did. Null
+     * when there's nothing confident enough to build a leg from — see the
+     * inline check below for why.
      *
      * @return list<array{departure_airport: ?Airport, arrival_airport: ?Airport, flight_date: string, departure_time: string, pax: int}>|null
      */
@@ -351,27 +351,35 @@ class QuoteOfferController extends Controller
             ->all();
 
         $schedule = $scheduleResolver->resolve($presentedOffers);
-        $flightDate = $this->parseScheduleDate($schedule['departure_date'] ?? null);
 
-        // date, time and pax all come from the same single regex match
-        // (see AvinodeQuoteEmailParser::extractSimpleItinerary()) — they're
-        // either all present together or all absent together, never a
-        // partial mix. Unlike aircraft type/airports, there's no
-        // "leave it blank" option for these: flight_date, departure_time
-        // and pax are all NOT NULL columns, so with nothing to put there
-        // this can't create a leg at all rather than one with guessed
-        // values.
-        if ($schedule === null || $flightDate === null || $schedule['departure_time'] === null || $schedule['pax'] === null) {
+        if ($schedule === null) {
             return null;
         }
 
-        return [[
-            'departure_airport' => $this->findAirportByIcao($schedule['departure_icao'] ?? null),
-            'arrival_airport' => $this->findAirportByIcao($schedule['arrival_icao'] ?? null),
-            'flight_date' => $flightDate,
-            'departure_time' => $schedule['departure_time'],
-            'pax' => $schedule['pax'],
-        ]];
+        $specs = [];
+
+        foreach ($schedule['legs'] ?? [] as $leg) {
+            $flightDate = $this->parseScheduleDate($leg['date']);
+
+            // Unlike aircraft type/airports, there's no "leave it blank"
+            // option for these: flight_date, departure_time and pax are
+            // all NOT NULL columns. A leg missing any of them means the
+            // email wasn't read cleanly, so no contract is built from it
+            // rather than one with a leg silently dropped or guessed.
+            if ($flightDate === null || $leg['departure_time'] === null || $leg['pax'] === null) {
+                return null;
+            }
+
+            $specs[] = [
+                'departure_airport' => $this->findAirportByIcao($leg['departure_icao']),
+                'arrival_airport' => $this->findAirportByIcao($leg['arrival_icao']),
+                'flight_date' => $flightDate,
+                'departure_time' => $leg['departure_time'],
+                'pax' => $leg['pax'],
+            ];
+        }
+
+        return $specs === [] ? null : $specs;
     }
 
     /**

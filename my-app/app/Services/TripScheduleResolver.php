@@ -36,11 +36,19 @@ class TripScheduleResolver
 {
     /**
      * @param  list<array<string, mixed>>  $offers  price-ordered, each shaped like QuoteOfferPresenter::present()'s 'itinerary' entry
-     * @return array{departure_date: ?string, departure_airport: ?string, arrival_airport: ?string, departure_icao: ?string, arrival_icao: ?string, departure_time: ?string, arrival_time: ?string, pax: ?int}|null
+     * A multi-leg itinerary also carries every leg (`legs`) and whether
+     * it may be missing some (`legs_incomplete`) — see
+     * AvinodeQuoteEmailParser::summarizeItinerary(). An offer whose legs
+     * were all read cleanly is preferred over one flagged incomplete,
+     * ahead of the arrival-time preference above.
+     *
+     * @return array{departure_date: ?string, departure_airport: ?string, arrival_airport: ?string, departure_icao: ?string, arrival_icao: ?string, departure_time: ?string, arrival_time: ?string, pax: ?int, legs?: list<array<string, mixed>>, legs_incomplete?: bool}|null
      */
     public function resolve(array $offers): ?array
     {
-        $fallback = null;
+        $completeWithoutArrival = null;
+        $incompleteWithArrival = null;
+        $incomplete = null;
 
         foreach ($offers as $offer) {
             $itinerary = $offer['itinerary'];
@@ -49,14 +57,23 @@ class TripScheduleResolver
                 continue;
             }
 
-            if ($itinerary['arrival_time'] !== null) {
+            $isComplete = ! ($itinerary['legs_incomplete'] ?? false);
+            $hasArrival = $itinerary['arrival_time'] !== null;
+
+            if ($isComplete && $hasArrival) {
                 return $itinerary;
             }
 
-            $fallback ??= $itinerary;
+            if ($isComplete) {
+                $completeWithoutArrival ??= $itinerary;
+            } elseif ($hasArrival) {
+                $incompleteWithArrival ??= $itinerary;
+            } else {
+                $incomplete ??= $itinerary;
+            }
         }
 
-        return $fallback;
+        return $completeWithoutArrival ?? $incompleteWithArrival ?? $incomplete;
     }
 
     /**

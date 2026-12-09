@@ -471,6 +471,13 @@ class QuoteRequestController extends Controller
             // manual quote's calculated legs, or an email quote's own
             // flight time. Hidden only when no source has one at all.
             'showFlightTime' => collect($itineraryLegs)->contains(fn (array $leg) => $leg['flight_duration_minutes'] !== null),
+            // Sum of every leg's flight time, under a multi-leg Itinerary
+            // table — null (no total row) for a single leg, or when any
+            // leg has no time, so the total is never short.
+            'totalFlightMinutes' => count($itineraryLegs) > 1
+                && collect($itineraryLegs)->every(fn (array $leg) => $leg['flight_duration_minutes'] !== null)
+                    ? collect($itineraryLegs)->sum('flight_duration_minutes')
+                    : null,
             'offers' => $offers,
         ];
 
@@ -615,6 +622,23 @@ class QuoteRequestController extends Controller
             (float) $cheapestOffer->offered_price
         ) ?? [];
 
+        $legs = $parsed['legs'] ?? [];
+
+        // A multi-leg email: one row per leg, in flight order, each with
+        // that leg's own flight time as the operator quoted it.
+        if (count($legs) > 1) {
+            return array_map(fn (array $leg) => [
+                'date' => $leg['date'],
+                'departure' => $this->resolveAirportLabel($leg['departure_icao'], $leg['departure_airport']),
+                'arrival' => $this->resolveAirportLabel($leg['arrival_icao'], $leg['arrival_airport']),
+                'departure_time' => $leg['departure_time'],
+                'arrival_time' => $leg['arrival_time'],
+                'pax' => $leg['pax'],
+                'flight_duration_minutes' => $leg['flight_minutes'],
+            ], $legs);
+        }
+
+        // A single leg: exactly as it always was.
         return [[
             'date' => $parsed['departure_date'] ?? null,
             'departure' => $this->resolveAirportLabel($parsed['departure_icao'] ?? null, $parsed['departure_airport'] ?? null),

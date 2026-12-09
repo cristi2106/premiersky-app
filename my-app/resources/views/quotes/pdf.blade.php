@@ -241,6 +241,18 @@
             white-space: nowrap;
         }
 
+        table.specs tr.total-row td {
+            background-color: #f9fafb;
+        }
+
+        table.specs td.total-label {
+            text-align: right;
+            text-transform: uppercase;
+            font-size: 8px;
+            letter-spacing: 0.4px;
+            color: #6b7280;
+        }
+
         /* --- Aircraft cards: two per page, from page 2 on ---
            Built only from tables (dompdf has no flexbox/grid). Every size
            here in px; photo boxes must match PHOTO_BOXES in
@@ -530,6 +542,13 @@
                         <td class="nowrap-col">{{ $leg['pax'] ?? '—' }}</td>
                     </tr>
                 @endforeach
+                @if (($totalFlightMinutes ?? null) !== null && $showFlightTime)
+                    <tr class="total-row">
+                        <td colspan="{{ $legCount > 1 ? 6 : 5 }}" class="total-label">Total flight time</td>
+                        <td class="nowrap-col">{{ $durationLabel($totalFlightMinutes) }}</td>
+                        <td></td>
+                    </tr>
+                @endif
             </tbody>
         </table>
     </div>

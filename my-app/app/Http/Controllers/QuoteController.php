@@ -172,6 +172,13 @@ class QuoteController extends Controller
             'schedule' => $quoteRequest->legs->isNotEmpty()
                 ? $scheduleResolver->summarizeLegs($quoteRequest->legs)
                 : $scheduleResolver->resolve($offers),
+            // An email the parser couldn't read in full for at least one
+            // offer — shown as "Some legs may be missing" on the page
+            // rather than leaving a short schedule looking complete. Only
+            // email-sourced offers have a parsed itinerary to flag.
+            'legs_warning' => $quoteRequest->legs->isEmpty() && collect($offers)->contains(
+                fn (array $offer) => $offer['source'] === 'email' && ($offer['itinerary']['legs_incomplete'] ?? false)
+            ),
         ];
 
         return [$offers, $quoteRequestData];

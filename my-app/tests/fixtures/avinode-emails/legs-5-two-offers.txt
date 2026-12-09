@@ -1,0 +1,76 @@
+Accepted: TRIP05, 29 Oct 2026 LSZH >> LROP - LROP >> EPWA - EPWA >> LEBL..., Example Operator E
+Trip TRIP05
+Example Operator E
+
+Buyer
+Broker Agent, Premier Sky
+( Paynode Member )
+
+Trip
+Zurich, CH - Multiple
+
+Itinerary
+29 Oct 2026 16:30 LSZH Zurich, CH - LROP Bucharest, RO 2 PAX
+30 Oct 2026 17:00 LROP Bucharest, RO - EPWA Warsaw, PL 2 PAX
+31 Oct 2026 13:00 EPWA Warsaw, PL - LEBL Barcelona, ES 2 PAX
+01 Nov 2026 11:00 LEBL Barcelona, ES - LXGB Gibraltar, GI 2 PAX
+01 Nov 2026 17:00 LXGB Gibraltar, GI - EGKB Biggin Hill, GB 2 PAX
+
+Aircraft
+DECLINED Challenger 3500, XX-EEA (Operated by: Example Operator E Sub 1)
+ACCEPTED 120,000 EUR Challenger 3500, XX-EEB
+ACCEPTED 106,000 EUR Praetor 600, XX-EEC (Operated by: Example Operator E Sub 2)
+
+Seller
+Example Operator E
+
+
+
+Challenger 3500, XX-EEB 120,000 EUR
+
+17% higher than requested price
+
+Request ID: 900000501
+
+Year of make: 2024
+
+Max PAX: 9
+
+Itinerary Local time (UTC)
+
+Date        From      To        PAX  ETD           ETA           Tot.    NM
+29 Oct 2026 LSZH, ZRH LROP, OTP 2    16:30 (15:30 UTC) 19:47 (17:47 UTC) 02:17 750
+30 Oct 2026 LROP, OTP EPWA, WAW 2    17:00 (15:00 UTC) 17:53 (16:53 UTC) 01:53 499
+31 Oct 2026 EPWA, WAW LEBL, BCN 2    13:00 (12:00 UTC) 16:04 (15:04 UTC) 03:04 1009
+01 Nov 2026 LEBL, BCN LXGB, GIB 2    11:00 (10:00 UTC) 12:44 (11:44 UTC) 01:44 465
+01 Nov 2026 LXGB, GIB EGKB, BQH 2    17:00 (16:00 UTC) 18:49 (18:49 UTC) 02:49 940
+
+This price is subject to availability, slots, traffic rights and schedule.
+
+Praetor 600, XX-EEC 106,000 EUR
+
+5% higher than requested price
+
+Request ID: 900000502
+
+Year of make: 2021
+
+Max PAX: 9
+
+Operated by: Example Operator E Sub 2
+
+Itinerary Local time (UTC)
+
+Date        From      To        PAX  ETD           ETA           Tot.    NM
+29 Oct 2026 LSZH, ZRH LROP, OTP 2    16:30 (15:30 UTC) 19:36 (17:36 UTC) 02:06 750
+30 Oct 2026 LROP, OTP EPWA, WAW 2    17:00 (15:00 UTC) 17:45 (16:45 UTC) 01:45 499
+31 Oct 2026 EPWA, WAW LEBL, BCN 2    13:00 (12:00 UTC) 15:50 (14:50 UTC) 02:50 1009
+01 Nov 2026 LEBL, BCN LXGB, GIB 2    11:00 (10:00 UTC) 12:36 (11:36 UTC) 01:36 465
+01 Nov 2026 LXGB, GIB EGKB, BQH 2    17:00 (16:00 UTC) 18:36 (18:36 UTC) 02:36 940
+
+This price is subject to availability, slots, traffic rights and schedule.
+
+Created
+Wed 21 October 2026 13:08 UTC
+
+Avinode support team

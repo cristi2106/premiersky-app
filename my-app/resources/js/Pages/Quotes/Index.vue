@@ -233,6 +233,30 @@ const sortedOffers = computed(() =>
 // QuoteController::resolveTripSchedule()), so this is just the prop.
 const tripSchedule = computed(() => props.quoteRequest?.schedule ?? null);
 
+// Every leg of a multi-leg email quote, in flight order (a single-leg
+// trip keeps the one-line summary it always had). See
+// AvinodeQuoteEmailParser::summarizeItinerary().
+const scheduleLegs = computed(() => {
+    const legs = tripSchedule.value?.legs ?? [];
+
+    return legs.length > 1 ? legs : [];
+});
+
+// Sum of every leg's flight time, the same "02:15" shape each leg uses —
+// null when any leg has no time, so the total is never short.
+const totalFlightTime = computed(() => {
+    if (scheduleLegs.value.length === 0 || scheduleLegs.value.some((leg) => leg.flight_minutes == null)) {
+        return null;
+    }
+
+    const minutes = scheduleLegs.value.reduce((sum, leg) => sum + leg.flight_minutes, 0);
+
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+});
+
+// The email couldn't be read in full for at least one offer.
+const legsWarning = computed(() => Boolean(props.quoteRequest?.legs_warning));
+
 // A quote with no avinode_trip_id was created by hand (see
 // QuoteRequestController::store()) — only that kind has an editable
 // schedule (quote_request_legs); an email-pulled quote's keeps coming
@@ -537,7 +561,7 @@ const hasActiveQuote = computed(() => props.tripId !== '' || props.quoteRequest 
                      each offer card used to show per-offer — see
                      AvinodeQuoteEmailParser, which never extracts the raw
                      email's UTC figures in the first place. -->
-                <div v-if="tripSchedule || isManualQuote" class="card mt-6 p-4 sm:p-6">
+                <div v-if="tripSchedule || isManualQuote || legsWarning" class="card mt-6 p-4 sm:p-6">
                     <div class="flex items-center justify-between gap-3">
                         <h2 class="text-sm font-medium text-gray-900">Schedule</h2>
 
@@ -555,7 +579,47 @@ const hasActiveQuote = computed(() => props.tripId !== '' || props.quoteRequest 
                         </Link>
                     </div>
 
-                    <template v-if="tripSchedule">
+                    <p
+                        v-if="legsWarning"
+                        role="alert"
+                        class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
+                    >
+                        Some legs may be missing, check the email.
+                    </p>
+
+                    <!-- Multi-leg: one row per leg, with each leg's own
+                         flight time and the trip total underneath. -->
+                    <template v-if="scheduleLegs.length">
+                        <ol class="mt-3 divide-y divide-gray-100 text-sm">
+                            <li
+                                v-for="(leg, index) in scheduleLegs"
+                                :key="index"
+                                class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2"
+                            >
+                                <span class="w-12 shrink-0 text-xs font-medium uppercase tracking-wide text-gray-500">Leg {{ index + 1 }}</span>
+                                <span class="w-24 shrink-0 text-gray-500">{{ leg.date || '—' }}</span>
+                                <span class="text-gray-900">
+                                    <span class="font-medium">{{ leg.departure_time || '—' }}</span>
+                                    {{ leg.departure_airport || '—' }}
+                                </span>
+                                <span class="text-gray-400">→</span>
+                                <span class="text-gray-900">
+                                    <span class="font-medium">{{ leg.arrival_time || '—' }}</span>
+                                    {{ leg.arrival_airport || '—' }}
+                                </span>
+                                <span class="ml-auto text-xs text-gray-500">
+                                    <span v-if="leg.pax">{{ leg.pax }} PAX</span>
+                                    <span v-if="leg.flight_duration"> · {{ leg.flight_duration }}</span>
+                                </span>
+                            </li>
+                        </ol>
+                        <p class="mt-1 border-t border-gray-100 pt-2 text-right text-xs text-gray-500">
+                            Total flight time:
+                            <span class="font-medium text-gray-900">{{ totalFlightTime || '—' }}</span>
+                        </p>
+                    </template>
+
+                    <template v-else-if="tripSchedule">
                         <div class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm">
                             <p class="text-gray-900">
                                 <span class="font-medium">{{ tripSchedule.departure_time || '—' }}</span>

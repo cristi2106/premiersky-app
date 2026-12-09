@@ -1,0 +1,48 @@
+Accepted: TRIP03, 22 Oct 2026 KAPC >> PHKO - PHNL >> KSFO, Example Operator C
+Trip TRIP03
+Operator Agent, Example Operator C
+
+Buyer
+Broker Agent, Premier Sky
+( Paynode Member )
+
+Message
+Thank you for your inquiry. We are pleased to give you the following offer.
+
+Trip
+Napa, CA, US - San Francisco, CA, US
+
+Itinerary
+22 Oct 2026 14:00 KAPC Napa, CA, US - PHKO Kailua-Kona, HI, US 2 PAX
+28 Oct 2026 10:00 PHNL Honolulu, HI, US - KSFO San Francisco, CA, US 2 PAX
+
+Aircraft
+ACCEPTED 200,000 USD Gulfstream G-450, XX-CCA
+
+Seller
+Example Operator C
+
+
+
+Gulfstream G-450, XX-CCA 200,000 USD (approx. 178,000 EUR)
+
+45% higher than requested price
+
+Request ID: 900000301
+
+Year of make: 2009
+
+Max PAX: 14
+
+Itinerary Local time (UTC)
+
+Date        From      To        PAX  ETD           ETA           Tot.    NM
+22 Oct 2026 KAPC, APC PHKO, KOA 2    16:30 (23:30 UTC) 18:48 (04:48 +1d UTC) 05:18 2073
+28 Oct 2026 PHNL, HNL KSFO, SFO 2    10:00 (20:00 UTC) 17:54 (00:54 +1d UTC) 04:54 2082
+
+This price is subject to availability, slots, traffic rights and schedule.
+
+Created
+Mon 19 October 2026 17:02 UTC
+
+Avinode support team

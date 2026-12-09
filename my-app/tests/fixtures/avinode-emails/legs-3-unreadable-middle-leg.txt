@@ -1,0 +1,50 @@
+Accepted: TRIP06, 17 Oct 2026 LIML >> LYTV - LYTV >> LROP - LROP >> LSZH, Example Operator D
+Trip TRIP06
+Operator Agent, Example Operator D
+
+Buyer
+Broker Agent, Premier Sky
+( Paynode Member )
+
+Message
+Same trip as legs-3-different-pax-operated-by.txt, but the middle leg is
+split over several lines (the way an Outlook-reformatted reply lays it
+out) and is missing from the operator's own table, so it cannot be read.
+
+Trip
+Milan, IT - Multiple
+
+Itinerary
+17 Oct 2026 12:00 LIML Milan, IT - LYTV Tivat, ME 1 PAX
+17 Oct 2026 17:30
+LYTV Tivat, ME - LROP Bucharest, RO
+PAX
+1
+19 Oct 2026 09:00 LROP Bucharest, RO - LSZH Zurich, CH 2 PAX
+
+Aircraft
+ACCEPTED 56,000 EUR Gulfstream G-280, XX-FFA (Operated by: Example Operator D Sub)
+
+Seller
+Operator Agent, Example Operator D
+
+
+
+Gulfstream G-280, XX-FFA 56,000 EUR
+
+Request ID: 900000601
+
+Year of make: 2017
+
+Max PAX: 9
+
+Itinerary Local time (UTC)
+
+Date        From      To        PAX  ETD           ETA           Tot.    NM
+17 Oct 2026 LIML, LIN LYTV, TIV 1    12:00 (10:00 UTC) 13:23 (11:23 UTC) 01:23 447
+19 Oct 2026 LROP, OTP LSZH, ZRH 2    09:00 (06:00 UTC) 10:01 (08:01 UTC) 02:01 750
+
+Created
+Tue 13 October 2026 06:36 UTC
+
+Avinode support team
