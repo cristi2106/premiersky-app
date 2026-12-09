@@ -39,33 +39,52 @@
                     $dayOffset = $date->diffInDays($arrivalDate, false);
                 @endphp
                 <li class="sg-leg">
-                    <div class="sg-leg-head">
-                        @if (count($doc['legs']) > 1)
-                            <span class="sg-leg-number">{{ __('signing.leg', ['number' => $leg['leg_number']]) }}</span>
-                        @endif
-                        <span class="sg-leg-date">{{ $date->format('D, d M Y') }}</span>
-                    </div>
+                    {{-- LEG 1 · THU, 10 DEC 2026 · 5 PASSENGERS --}}
+                    <p class="sg-leg-head">
+                        <span class="sg-leg-number">{{ __('signing.leg', ['number' => $leg['leg_number']]) }}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{{ $date->format('D, d M Y') }}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{{ trans_choice('signing.pax_count', $leg['pax']) }}</span>
+                    </p>
+                    {{--
+                        One 3-column grid per leg, same widths for every leg:
+                          LCG  ——✈——  AAL
+                          name         name
+                          TAKE-OFF  FLIGHT TIME  ARRIVAL
+                          12:00     2h 18m       14:18
+                        The groups use display: contents, so the reading
+                        order stays departure, flight, arrival.
+                    --}}
                     <div class="sg-leg-route">
-                        <div class="sg-leg-end">
-                            <span class="sg-leg-code">{{ $code($leg['departure']) }}</span>
-                            <span class="sg-leg-time">{{ $leg['departure_time'] }}</span>
-                            <span class="sg-leg-airport">{{ $leg['departure']['name'] }}</span>
-                        </div>
-                        <div class="sg-leg-line" aria-hidden="true">
-                            <span>{{ ContractDocument::formatDuration($leg['flight_duration_minutes']) }}</span>
-                        </div>
-                        <div class="sg-leg-end sg-leg-end-arrival">
-                            <span class="sg-leg-code">{{ $code($leg['arrival']) }}</span>
-                            <span class="sg-leg-time">
-                                {{ $leg['arrival_time'] }}@if ($dayOffset > 0)<sup class="sg-day-offset">+{{ $dayOffset }}</sup>@endif
+                        <div class="sg-leg-group">
+                            <span class="sg-leg-code sg-leg-dep-code">{{ $code($leg['departure']) }}<span class="sg-leg-rule" aria-hidden="true"></span></span>
+                            <span class="sg-leg-airport sg-leg-dep-name">{{ $leg['departure']['name'] }}</span>
+                            <span class="sg-leg-stat sg-leg-dep-time">
+                                <span class="sg-leg-label">{{ __('signing.take_off') }}</span>
+                                <span class="sg-leg-value">{{ $leg['departure_time'] }}</span>
                             </span>
-                            <span class="sg-leg-airport">{{ $leg['arrival']['name'] }}</span>
+                        </div>
+                        <div class="sg-leg-group">
+                            <span class="sg-leg-plane" aria-hidden="true">
+                                <span class="sg-leg-rule"></span>
+                                <svg viewBox="0 0 24 24" width="14" height="14" focusable="false"><path transform="rotate(90 12 12)" fill="currentColor" d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>
+                                <span class="sg-leg-rule"></span>
+                            </span>
+                            <span class="sg-leg-stat sg-leg-duration">
+                                <span class="sg-leg-label">{{ __('signing.flight_time') }}</span>
+                                <span class="sg-leg-value">{{ ContractDocument::formatDuration($leg['flight_duration_minutes']) }}</span>
+                            </span>
+                        </div>
+                        <div class="sg-leg-group">
+                            <span class="sg-leg-code sg-leg-arr-code"><span class="sg-leg-rule" aria-hidden="true"></span>{{ $code($leg['arrival']) }}</span>
+                            <span class="sg-leg-airport sg-leg-arr-name">{{ $leg['arrival']['name'] }}</span>
+                            <span class="sg-leg-stat sg-leg-arr-time">
+                                <span class="sg-leg-label">{{ __('signing.arrival') }}</span>
+                                <span class="sg-leg-value">{{ $leg['arrival_time'] }}@if ($dayOffset > 0)<sup class="sg-day-offset">+{{ $dayOffset }}</sup>@endif</span>
+                            </span>
                         </div>
                     </div>
-                    <dl class="sg-leg-meta">
-                        <div><dt>{{ __('signing.flight_time') }}</dt><dd>{{ ContractDocument::formatDuration($leg['flight_duration_minutes']) }}</dd></div>
-                        <div><dt>{{ __('signing.pax') }}</dt><dd>{{ $leg['pax'] }}</dd></div>
-                    </dl>
                 </li>
             @endforeach
         </ol>
@@ -129,15 +148,6 @@
                 <p>{{ __('signing.terms_missing') }}</p>
             @endforelse
         </div>
-        <div class="sg-pdf-actions">
-            <button type="button" class="sg-button sg-button-secondary" data-pdf-share="{{ route('signing.pdf', $token) }}"
-                    data-label="{{ __('signing.share') }}" data-label-loading="{{ __('signing.share_preparing') }}"
-                    data-label-tap-again="{{ __('signing.share_tap_again') }}" data-label-failed="{{ __('signing.share_failed') }}">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-                <span data-share-text>{{ __('signing.share') }}</span>
-            </button>
-            <p class="sg-pdf-error" role="alert" hidden></p>
-        </div>
     </section>
 
     <section class="sg-card sg-sign" id="sign">
@@ -182,6 +192,17 @@
             <button type="submit" class="sg-button sg-button-primary sg-button-block" id="sign-submit" disabled>
                 {{ __('signing.sign_button') }}
             </button>
+
+            {{-- The unsigned contract, to read or keep before signing: secondary to Sign. --}}
+            <div class="sg-pdf-actions sg-pdf-actions-under-sign">
+                <button type="button" class="sg-button sg-button-secondary" data-pdf-share="{{ route('signing.pdf', $token) }}"
+                        data-label="{{ __('signing.download_unsigned') }}" data-label-loading="{{ __('signing.share_preparing') }}"
+                        data-label-tap-again="{{ __('signing.share_tap_again') }}" data-label-failed="{{ __('signing.share_failed') }}">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+                    <span data-share-text>{{ __('signing.download_unsigned') }}</span>
+                </button>
+                <p class="sg-pdf-error" role="alert" hidden></p>
+            </div>
 
             <p class="sg-muted sg-small sg-legal">{{ __('signing.legal_note') }}</p>
             <p class="sg-muted sg-small">{{ __('signing.document_id') }}: {{ $documentId }}</p>

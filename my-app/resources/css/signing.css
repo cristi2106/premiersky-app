@@ -165,7 +165,7 @@ body.sg-body {
 }
 
 .sg-leg {
-    padding: 12px 0;
+    padding: 16px 0;
     border-bottom: 1px solid var(--rule);
 }
 
@@ -177,105 +177,127 @@ body.sg-body {
     border-bottom: 0;
 }
 
+/* LEG 1 · THU, 10 DEC 2026 · 5 PASSENGERS */
 .sg-leg-head {
     display: flex;
-    gap: 10px;
-    align-items: baseline;
-    margin-bottom: 8px;
-    font-size: 13px;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    margin: 0 0 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
 }
 
 .sg-leg-number {
     font-weight: 700;
     color: var(--brand);
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
-    font-size: 11.5px;
-}
-
-.sg-leg-date {
-    font-weight: 600;
 }
 
 .sg-leg-route {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: start;
-    gap: 8px;
+    /* Equal sides and a fixed middle: every leg lines up under the others. */
+    grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1fr);
+    grid-template-areas:
+        'dep-code plane    arr-code'
+        'dep-name .        arr-name'
+        'dep-time duration arr-time';
+    column-gap: 0;
 }
 
-.sg-leg-end {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-}
-
-.sg-leg-end-arrival {
-    text-align: right;
+.sg-leg-group {
+    display: contents;
 }
 
 .sg-leg-code {
+    display: flex;
+    align-items: center; /* the rule sits at the codes' vertical centre */
+    gap: 8px;
     font-size: 22px;
     font-weight: 700;
     letter-spacing: 0.5px;
     line-height: 1.1;
 }
 
-.sg-leg-time {
-    font-size: 17px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
+.sg-leg-dep-code { grid-area: dep-code; }
+.sg-leg-arr-code { grid-area: arr-code; }
+
+/* LCG ——✈—— AAL: one rule from code to code, through the plane. */
+.sg-leg-rule {
+    flex: 1;
+    min-width: 6px;
+    height: 1px;
+    background: var(--brand-line);
 }
 
-.sg-day-offset {
-    font-size: 11px;
-    color: var(--muted);
-    margin-left: 2px;
+.sg-leg-plane {
+    grid-area: plane;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--brand-line);
+}
+
+.sg-leg-plane .sg-leg-rule:first-child { margin-left: -8px; }  /* meet the departure rule */
+.sg-leg-plane .sg-leg-rule:last-child { margin-right: -8px; }  /* meet the arrival rule */
+
+.sg-leg-plane svg {
+    flex: none;
 }
 
 .sg-leg-airport {
+    margin-top: 2px;
     font-size: 12.5px;
+    line-height: 1.35;
     color: var(--muted);
     overflow-wrap: anywhere;
 }
 
-.sg-leg-line {
-    position: relative;
-    min-width: 64px;
-    padding-top: 8px;
-    text-align: center;
-    font-size: 11.5px;
+.sg-leg-dep-name { grid-area: dep-name; padding-right: 8px; }
+.sg-leg-arr-name { grid-area: arr-name; padding-left: 8px; text-align: right; }
+
+/* TAKE-OFF / FLIGHT TIME / ARRIVAL: same row, all top-aligned, with the
+   same label and value sizes, so labels share one line and values another. */
+.sg-leg-stat {
+    display: flex;
+    flex-direction: column;
+    align-self: start;
+    padding-top: 12px;
+}
+
+.sg-leg-stat.sg-leg-dep-time { grid-area: dep-time; align-items: flex-start; }
+.sg-leg-stat.sg-leg-duration { grid-area: duration; align-items: center; text-align: center; }
+.sg-leg-stat.sg-leg-arr-time { grid-area: arr-time; align-items: flex-end; text-align: right; }
+
+.sg-leg-label {
+    font-size: 10px;
+    line-height: 14px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    /* Grey, still 4.8:1 on white so 10px text stays readable. */
     color: var(--muted);
 }
 
-.sg-leg-line::before {
-    content: '';
-    display: block;
-    height: 1px;
-    margin-bottom: 4px;
-    background: linear-gradient(90deg, transparent, var(--brand-line) 20%, var(--brand-line) 80%, transparent);
-}
-
-.sg-leg-meta {
-    display: flex;
-    gap: 22px;
-    margin: 10px 0 0;
-    font-size: 13px;
-}
-
-.sg-leg-meta div {
-    display: flex;
-    gap: 6px;
-}
-
-.sg-leg-meta dt {
-    color: var(--muted);
-}
-
-.sg-leg-meta dd {
-    margin: 0;
-    font-weight: 600;
+.sg-leg-value {
+    font-size: 17px;
+    line-height: 24px;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.sg-leg-duration .sg-leg-value {
+    font-weight: 600;
+}
+
+.sg-day-offset {
+    font-size: 11px;
+    line-height: 0;
+    color: var(--muted);
+    margin-left: 2px;
 }
 
 /* ---------- Aircraft ---------- */
@@ -391,6 +413,11 @@ body.sg-body {
 
 .sg-pdf-actions .sg-button-secondary {
     width: 100%;
+}
+
+/* Under the Sign button: a small gap, then the outlined download. */
+.sg-pdf-actions-under-sign {
+    margin-top: 10px;
 }
 
 .sg-pdf-actions-stacked {
