@@ -40,7 +40,7 @@ class AvinodeQuoteEmailParser
         }
 
         $sellerFallbackOperator = $this->extractSellerOperator($body);
-        $simpleItinerary = $this->extractSimpleItinerary($body);
+        $requested = $this->extractRequestedLegs($body);
         $detailBlocks = $this->extractDetailBlocks($body);
 
         $offers = [];
@@ -52,6 +52,17 @@ class AvinodeQuoteEmailParser
                 ?? $detail['operated_by']
                 ?? $sellerFallbackOperator;
 
+            [$legs, $legsMatched] = $this->mergeLegs($requested['legs'], $detail['legs'] ?? []);
+
+            // Anything that looked like a leg but couldn't be read, or an
+            // operator schedule that doesn't line up with the requested
+            // legs, means the list above may be short — say so rather than
+            // quietly showing a partial trip.
+            $incomplete = $legs === []
+                || $requested['unparsed'] > 0
+                || ($detail['unparsed_rows'] ?? 0) > 0
+                || ! $legsMatched;
+
             $offers[] = [
                 'avinode_request_id' => $detail['request_id'] ?? null,
                 'operator_name' => $operator,
@@ -61,32 +72,190 @@ class AvinodeQuoteEmailParser
                 'offered_currency' => $line['currency'],
                 'year_of_make' => $detail['year_of_make'] ?? null,
                 'max_pax' => $detail['max_pax'] ?? null,
-                'distance_nm' => $detail['distance_nm'] ?? null,
-                'flight_duration' => $detail['flight_duration'] ?? null,
+                // Whole-trip totals: for a single leg these are exactly
+                // that leg's own figures, as they always were.
+                'distance_nm' => $this->sumLegs($legs, 'distance_nm'),
+                'flight_duration' => $this->formatMinutes($this->sumLegs($legs, 'flight_minutes')),
                 // Not persisted as quote_offers columns — re-derived from
                 // raw_email_body whenever the offer is displayed instead.
-                // The detail block (this specific operator's own quoted
-                // schedule) wins over the top-level "Itinerary" line (the
-                // client's original request) when both exist, since the two
-                // can genuinely differ — see sample-4's fixture.
-                'itinerary' => [
-                    'departure_date' => $detail['departure_date'] ?? $simpleItinerary['date'] ?? null,
-                    'departure_airport' => $simpleItinerary['departure_airport'] ?? null,
-                    'arrival_airport' => $simpleItinerary['arrival_airport'] ?? null,
-                    // Bare ICAO codes, separate from the display strings
-                    // above — lets a consumer (the Quotation PDF) look the
-                    // airport up against our own Airports table for its
-                    // full name/IATA code, the same way Contracts do.
-                    'departure_icao' => $simpleItinerary['departure_icao'] ?? null,
-                    'arrival_icao' => $simpleItinerary['arrival_icao'] ?? null,
-                    'departure_time' => $detail['departure_time'] ?? $simpleItinerary['time'] ?? null,
-                    'arrival_time' => $detail['arrival_time'] ?? null,
-                    'pax' => $simpleItinerary['pax'] ?? null,
-                ],
+                // Per leg, the detail block (this specific operator's own
+                // quoted schedule) wins over the top-level "Itinerary" line
+                // (the client's original request) when both exist, since
+                // the two can genuinely differ — see sample-4's fixture.
+                'itinerary' => $this->summarizeItinerary($legs, $incomplete),
             ];
         }
 
         return ['offers' => $offers];
+    }
+
+    /**
+     * The trip-level fields every consumer already reads (first leg's
+     * departure, last leg's arrival — the same summary
+     * TripScheduleResolver::summarizeLegs() gives a manual quote), plus
+     * the full ordered leg list and whether it may be missing legs.
+     *
+     * @param  list<array<string, mixed>>  $legs
+     * @return array<string, mixed>
+     */
+    private function summarizeItinerary(array $legs, bool $incomplete): array
+    {
+        $first = $legs[0] ?? [];
+        $last = $legs === [] ? [] : $legs[count($legs) - 1];
+
+        return [
+            'departure_date' => $first['date'] ?? null,
+            'departure_airport' => $first['departure_airport'] ?? null,
+            'arrival_airport' => $last['arrival_airport'] ?? null,
+            // Bare ICAO codes, separate from the display strings above —
+            // lets a consumer (the Quotation PDF) look the airport up
+            // against our own Airports table for its full name/IATA code,
+            // the same way Contracts do.
+            'departure_icao' => $first['departure_icao'] ?? null,
+            'arrival_icao' => $last['arrival_icao'] ?? null,
+            'departure_time' => $first['departure_time'] ?? null,
+            'arrival_time' => $last['arrival_time'] ?? null,
+            'pax' => $first['pax'] ?? null,
+            'legs' => $legs,
+            'legs_incomplete' => $incomplete,
+        ];
+    }
+
+    /**
+     * Combine the client's requested legs (top "Itinerary" section:
+     * airports with city names, PAX) with this operator's own schedule
+     * table (times, flight time, distance), leg by leg, in order.
+     *
+     * Same legs on both sides, in the same order — the normal case —
+     * pairs them up by position. Otherwise each requested leg takes the
+     * first unused operator row on the same route, and the result is
+     * reported as not fully matched.
+     *
+     * @param  list<array<string, mixed>>  $requested
+     * @param  list<array<string, mixed>>  $quoted
+     * @return array{0: list<array<string, mixed>>, 1: bool} legs, and whether both sides lined up
+     */
+    private function mergeLegs(array $requested, array $quoted): array
+    {
+        if ($requested === []) {
+            return [array_map(fn (array $row) => $this->overlayQuotedLeg(null, $row), $quoted), true];
+        }
+
+        if ($quoted === []) {
+            return [array_map(fn (array $leg) => $this->overlayQuotedLeg($leg, null), $requested), true];
+        }
+
+        // A single leg pairs as it always did, even if the operator quoted
+        // a different airport; several legs pair by position only when
+        // every position is the same route.
+        $samePositions = count($requested) === count($quoted) && (count($requested) === 1 || array_filter(
+            array_map(null, $requested, $quoted),
+            fn (array $pair) => $pair[0]['departure_icao'] !== $pair[1]['departure_icao'] || $pair[0]['arrival_icao'] !== $pair[1]['arrival_icao']
+        ) === []);
+
+        if ($samePositions) {
+            return [array_map(
+                fn (array $leg, array $row) => $this->overlayQuotedLeg($leg, $row),
+                $requested,
+                $quoted
+            ), true];
+        }
+
+        $unused = $quoted;
+        $legs = [];
+
+        foreach ($requested as $leg) {
+            $row = null;
+
+            foreach ($unused as $key => $candidate) {
+                if ($candidate['departure_icao'] === $leg['departure_icao'] && $candidate['arrival_icao'] === $leg['arrival_icao']) {
+                    $row = $candidate;
+                    unset($unused[$key]);
+
+                    break;
+                }
+            }
+
+            $legs[] = $this->overlayQuotedLeg($leg, $row);
+        }
+
+        return [$legs, false];
+    }
+
+    /**
+     * One leg in its final shape. Either side may be missing: a requested
+     * leg with no operator row (no schedule table in the email), or an
+     * operator row with no requested line to pair it with (no top-level
+     * Itinerary section), in which case the bare ICAO code stands in for
+     * the airport's display text.
+     *
+     * @param  array<string, mixed>|null  $requested
+     * @param  array<string, mixed>|null  $quoted
+     * @return array{date: ?string, departure_airport: ?string, arrival_airport: ?string, departure_icao: ?string, arrival_icao: ?string, departure_time: ?string, arrival_time: ?string, pax: ?int, flight_duration: ?string, flight_minutes: ?int, distance_nm: ?int}
+     */
+    private function overlayQuotedLeg(?array $requested, ?array $quoted): array
+    {
+        $flightDuration = $quoted['flight_duration'] ?? null;
+
+        return [
+            'date' => $quoted['date'] ?? $requested['date'] ?? null,
+            'departure_airport' => $requested['departure_airport'] ?? $quoted['departure_icao'] ?? null,
+            'arrival_airport' => $requested['arrival_airport'] ?? $quoted['arrival_icao'] ?? null,
+            'departure_icao' => $requested['departure_icao'] ?? $quoted['departure_icao'] ?? null,
+            'arrival_icao' => $requested['arrival_icao'] ?? $quoted['arrival_icao'] ?? null,
+            'departure_time' => $quoted['departure_time'] ?? $requested['time'] ?? null,
+            'arrival_time' => $quoted['arrival_time'] ?? null,
+            'pax' => $requested['pax'] ?? $quoted['pax'] ?? null,
+            'flight_duration' => $flightDuration,
+            'flight_minutes' => $this->durationToMinutes($flightDuration),
+            'distance_nm' => $quoted['distance_nm'] ?? null,
+        ];
+    }
+
+    /**
+     * Sum of one numeric field across every leg — null unless every leg
+     * has it, so a total is never silently short by a missing leg.
+     *
+     * @param  list<array<string, mixed>>  $legs
+     */
+    private function sumLegs(array $legs, string $field): ?int
+    {
+        if ($legs === []) {
+            return null;
+        }
+
+        $total = 0;
+
+        foreach ($legs as $leg) {
+            if ($leg[$field] === null) {
+                return null;
+            }
+
+            $total += $leg[$field];
+        }
+
+        return $total;
+    }
+
+    /**
+     * "01:45" -> 105. Null for anything else.
+     */
+    private function durationToMinutes(?string $duration): ?int
+    {
+        if ($duration === null || ! preg_match('/^(\d{1,3}):(\d{2})$/', $duration, $m)) {
+            return null;
+        }
+
+        return ((int) $m[1]) * 60 + (int) $m[2];
+    }
+
+    /**
+     * 105 -> "01:45" — the same "HH:MM" shape the email itself uses, so a
+     * single leg's total is byte-for-byte the figure it always stored.
+     */
+    private function formatMinutes(?int $minutes): ?string
+    {
+        return $minutes === null ? null : sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
     }
 
     /**
@@ -98,7 +267,7 @@ class AvinodeQuoteEmailParser
      * accepted offer found if that fails, since raw_email_body is that
      * offer's own source and should always contain a match.
      *
-     * @return array{departure_date: ?string, departure_airport: ?string, arrival_airport: ?string, departure_time: ?string, arrival_time: ?string, pax: ?int}|null
+     * @return array{departure_date: ?string, departure_airport: ?string, arrival_airport: ?string, departure_icao: ?string, arrival_icao: ?string, departure_time: ?string, arrival_time: ?string, pax: ?int, legs: list<array<string, mixed>>, legs_incomplete: bool}|null
      */
     public function findOfferItinerary(
         string $rawBody,
@@ -106,17 +275,43 @@ class AvinodeQuoteEmailParser
         ?string $aircraftRegistration,
         float $offeredPrice
     ): ?array {
+        return $this->findOffer($rawBody, $aircraftType, $aircraftRegistration, $offeredPrice)['itinerary'] ?? null;
+    }
+
+    /**
+     * The whole parsed offer (not just its itinerary) that a stored
+     * quote_offers row came from — same matching and fallback as
+     * findOfferItinerary(), with Avinode's Request ID tried first when
+     * the caller has one, since it's the importer's own dedup key.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findOffer(
+        string $rawBody,
+        string $aircraftType,
+        ?string $aircraftRegistration,
+        float $offeredPrice,
+        ?string $requestId = null
+    ): ?array {
         $offers = $this->parse($rawBody)['offers'];
+
+        if ($requestId !== null) {
+            foreach ($offers as $offer) {
+                if ($offer['avinode_request_id'] === $requestId) {
+                    return $offer;
+                }
+            }
+        }
 
         foreach ($offers as $offer) {
             if ($offer['aircraft_type'] === $aircraftType
                 && $offer['aircraft_registration'] === $aircraftRegistration
                 && (float) $offer['offered_price'] === $offeredPrice) {
-                return $offer['itinerary'];
+                return $offer;
             }
         }
 
-        return $offers[0]['itinerary'] ?? null;
+        return $offers[0] ?? null;
     }
 
     /**
@@ -163,6 +358,7 @@ class AvinodeQuoteEmailParser
      * Two shapes appear in real mail:
      *   "ACCEPTED 32,070 EUR Legacy 650 () (Operated by: VistaJet GmbH)"  — floating fleet
      *   "ACCEPTED 33,000 EUR Challenger 604, D-ANGB"                     — tail assigned
+     *   "ACCEPTED 99,950 EUR Gulfstream G-280, OE-HWM (Operated by: X)" — tail assigned, sub-operator
      * DECLINED lines often have no price at all.
      *
      * @param  list<string>  $lines
@@ -180,7 +376,7 @@ class AvinodeQuoteEmailParser
             .'(?:'
             .'(?<type_a>.+?)\s+\(\)(?:\s*\(Operated by:\s*(?<operated_by>[^)]+)\))?'
             .'|'
-            .'(?<type_b>.+?),\s*(?<registration>\S+)'
+            .'(?<type_b>.+?),\s*(?<registration>[^\s()]+)(?:\s*\(Operated by:\s*(?<operated_by_b>[^)]+)\))?'
             .')'
             .'\s*$/';
 
@@ -191,13 +387,15 @@ class AvinodeQuoteEmailParser
                 continue;
             }
 
+            $operatedBy = $m['operated_by'] ?? $m['operated_by_b'];
+
             $parsed[] = [
                 'status' => $m['status'],
                 'price' => $m['price'] !== null ? $this->parseAmount($m['price']) : null,
                 'currency' => $m['currency'],
                 'type' => trim($m['type_a'] ?? $m['type_b']),
                 'registration' => $m['registration'] !== null ? trim($m['registration']) : null,
-                'operated_by' => $m['operated_by'] !== null ? trim($m['operated_by']) : null,
+                'operated_by' => $operatedBy !== null ? trim($operatedBy) : null,
             ];
         }
 
@@ -244,42 +442,41 @@ class AvinodeQuoteEmailParser
      * The client's originally-requested itinerary, always present as a
      * single line directly under an "Itinerary" heading:
      *   "04 Aug 2026 18:00 LFMN Nice, FR - LATI Tirana, AL 4 PAX"
+     * one line per leg, in flight order:
+     *   "12 Dec 2026 09:00 LROP Bucharest, RO - LRCL Cluj-Napoca, RO 2 PAX"
+     *   "13 Dec 2026 11:00 LRCL Cluj-Napoca, RO - LIPB Bolzano, IT 2 PAX"
      *
-     * @return array{date: ?string, time: ?string, departure_airport: ?string, arrival_airport: ?string, departure_icao: ?string, arrival_icao: ?string, pax: ?int}
+     * `unparsed` counts lines that start like a leg (with a date) but
+     * don't fit the format — e.g. an Outlook-reformatted reply that split
+     * each leg over several lines — so the caller can warn instead of
+     * returning a short list as if it were complete.
+     *
+     * @return array{legs: list<array{date: string, time: string, departure_airport: string, arrival_airport: string, departure_icao: string, arrival_icao: string, pax: int}>, unparsed: int}
      */
-    private function extractSimpleItinerary(string $body): array
+    private function extractRequestedLegs(string $body): array
     {
-        $empty = [
-            'date' => null,
-            'time' => null,
-            'departure_airport' => null,
-            'arrival_airport' => null,
-            'departure_icao' => null,
-            'arrival_icao' => null,
-            'pax' => null,
-        ];
-
-        $lines = $this->extractSection($body, 'Itinerary', 'Aircraft');
-
-        if ($lines === []) {
-            return $empty;
-        }
-
         $pattern = '/^(?<date>\d{2} \w{3} \d{4})\s+(?<time>\d{2}:\d{2})\s+(?<dep_icao>\S+)\s+(?<dep_city>.+?)\s+-\s+(?<arr_icao>\S+)\s+(?<arr_city>.+?)\s+(?<pax>\d+)\s*PAX\s*$/';
 
-        if (! preg_match($pattern, $lines[0], $m)) {
-            return $empty;
+        $legs = [];
+        $unparsed = 0;
+
+        foreach ($this->extractSection($body, 'Itinerary', 'Aircraft') as $line) {
+            if (preg_match($pattern, $line, $m)) {
+                $legs[] = [
+                    'date' => $m['date'],
+                    'time' => $m['time'],
+                    'departure_airport' => trim($m['dep_icao'].' '.$m['dep_city']),
+                    'arrival_airport' => trim($m['arr_icao'].' '.$m['arr_city']),
+                    'departure_icao' => $m['dep_icao'],
+                    'arrival_icao' => $m['arr_icao'],
+                    'pax' => (int) $m['pax'],
+                ];
+            } elseif (preg_match('/^\d{2} \w{3} \d{4}\b/', $line)) {
+                $unparsed++;
+            }
         }
 
-        return [
-            'date' => $m['date'],
-            'time' => $m['time'],
-            'departure_airport' => trim($m['dep_icao'].' '.$m['dep_city']),
-            'arrival_airport' => trim($m['arr_icao'].' '.$m['arr_city']),
-            'departure_icao' => $m['dep_icao'],
-            'arrival_icao' => $m['arr_icao'],
-            'pax' => (int) $m['pax'],
-        ];
+        return ['legs' => $legs, 'unparsed' => $unparsed];
     }
 
     /**
@@ -288,12 +485,17 @@ class AvinodeQuoteEmailParser
      * <currency>" header line, followed (in any order, with blank lines
      * between) by "Request ID:", "Year of make:", "Max PAX:", an optional
      * standalone "Operated by:" line, and — when the seller quoted a
-     * specific schedule — a table row with both local and UTC times plus
-     * distance. Not every accepted offer has one of these (a floating-fleet
+     * specific schedule — a table with one row per leg, in flight order,
+     * each with local and UTC times plus flight time and distance. Not
+     * every accepted offer has one of these (a floating-fleet
      * decline-heavy email may have nothing past the Aircraft/Seller
      * sections at all — see sample-1's fixture).
      *
-     * @return list<array{type: string, registration: ?string, price: ?float, currency: ?string, request_id: ?string, year_of_make: ?string, max_pax: ?int, operated_by: ?string, departure_date: ?string, departure_time: ?string, arrival_time: ?string, distance_nm: ?int, flight_duration: ?string}>
+     * `unparsed_rows` counts table rows that start like a leg but don't
+     * fit the row format, so the caller can flag the offer's legs as
+     * possibly incomplete.
+     *
+     * @return list<array{type: ?string, registration: ?string, price: ?float, currency: ?string, request_id: string, year_of_make: ?string, max_pax: ?int, operated_by: ?string, legs: list<array<string, mixed>>, unparsed_rows: int}>
      */
     private function extractDetailBlocks(string $body): array
     {
@@ -306,11 +508,19 @@ class AvinodeQuoteEmailParser
         // instead of being dropped, producing "Legacy 650 ()" instead of
         // "Legacy 650" and silently breaking the match against the
         // aircraft-line's type.
-        $headerPattern = '/^(?<type>.+?)(?:\s*\(\)|,\s*(?<registration>\S+))?\s+(?<price>[\d,]+)\s+(?<currency>[A-Z]{3})\s*$/';
-        $itineraryRowPattern = '/^(?<date>\d{2} \w{3} \d{4})\s+\S+,\s*\S+\s+\S+,\s*\S+\s+\d+\s+'
-            .'(?<dep_local>\d{2}:\d{2})\s*\(\d{2}:\d{2}\s*UTC\)\s+'
-            .'(?<arr_local>\d{2}:\d{2})\s*\(\d{2}:\d{2}\s*UTC\)\s+'
-            .'(?<duration>\d{2}:\d{2})\s+(?<nm>\d+)\s*$/';
+        // A price in a non-EUR currency is followed by its conversion:
+        // "Gulfstream G-450, N48PL 201,927 USD (approx. 179,790 EUR)".
+        $headerPattern = '/^(?<type>.+?)(?:\s*\(\)|,\s*(?<registration>\S+))?\s+(?<price>[\d,]+)\s+(?<currency>[A-Z]{3})(?:\s*\(approx\.[^)]*\))?\s*$/';
+        // "22 Oct 2026 KAPC, APC PHKO, KOA 2    16:30 (23:30 UTC) 18:48 (04:48 +1d UTC) 05:18 2073"
+        // A time that crosses midnight carries a "+1d" day marker.
+        $dayMarker = '(?:\s*[+-]\d+d)?';
+        $itineraryRowPattern = '/^(?<date>\d{2} \w{3} \d{4})\s+(?<dep_icao>[A-Z0-9]{3,4}),\s*\S*\s+(?<arr_icao>[A-Z0-9]{3,4}),\s*\S*\s+(?<pax>\d+)\s+'
+            .'(?<dep_local>\d{2}:\d{2})'.$dayMarker.'\s*\(\d{2}:\d{2}'.$dayMarker.'\s*UTC\)\s+'
+            .'(?<arr_local>\d{2}:\d{2})'.$dayMarker.'\s*\(\d{2}:\d{2}'.$dayMarker.'\s*UTC\)\s+'
+            .'(?<duration>\d{1,3}:\d{2})\s+(?<nm>\d+)\s*$/';
+        // Anything in the table that starts like a row: date then an
+        // airport code with a comma.
+        $rowStartPattern = '/^\d{2} \w{3} \d{4}\s+[A-Z0-9]{3,4},/';
 
         $requestIdIndexes = [];
         foreach ($lines as $i => $line) {
@@ -333,11 +543,8 @@ class AvinodeQuoteEmailParser
                 'year_of_make' => null,
                 'max_pax' => null,
                 'operated_by' => null,
-                'departure_date' => null,
-                'departure_time' => null,
-                'arrival_time' => null,
-                'distance_nm' => null,
-                'flight_duration' => null,
+                'legs' => [],
+                'unparsed_rows' => 0,
             ];
 
             // Scan upward for this block's repeated header line.
@@ -376,11 +583,18 @@ class AvinodeQuoteEmailParser
                 } elseif (preg_match('/^Operated by:\s*(.+)$/', $candidate, $om)) {
                     $block['operated_by'] = trim($om[1]);
                 } elseif (preg_match($itineraryRowPattern, $candidate, $rm)) {
-                    $block['departure_date'] = $rm['date'];
-                    $block['departure_time'] = $rm['dep_local'];
-                    $block['arrival_time'] = $rm['arr_local'];
-                    $block['flight_duration'] = $rm['duration'];
-                    $block['distance_nm'] = (int) $rm['nm'];
+                    $block['legs'][] = [
+                        'date' => $rm['date'],
+                        'departure_icao' => $rm['dep_icao'],
+                        'arrival_icao' => $rm['arr_icao'],
+                        'pax' => (int) $rm['pax'],
+                        'departure_time' => $rm['dep_local'],
+                        'arrival_time' => $rm['arr_local'],
+                        'flight_duration' => $rm['duration'],
+                        'distance_nm' => (int) $rm['nm'],
+                    ];
+                } elseif (preg_match($rowStartPattern, $candidate)) {
+                    $block['unparsed_rows']++;
                 }
             }
 

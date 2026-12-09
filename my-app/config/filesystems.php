@@ -38,6 +38,17 @@ return [
             'report' => false,
         ],
 
+        // E-signature evidence (signature images, signed PDFs). Never
+        // web-served: files leave only through ContractSigning controllers.
+        'signing' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/signing'),
+            'serve' => false,
+            'visibility' => 'private',
+            'throw' => true,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

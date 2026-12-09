@@ -17,8 +17,24 @@ class ProfileController extends Controller
      */
     public function edit(Request $request): Response
     {
+        $confirmedAt = (int) $request->session()->get('auth.password_confirmed_at', 0);
+
         return Inertia::render('Profile/Edit', [
             'status' => session('status'),
+            'passkeys' => $request->user()->webAuthnCredentials()
+                ->whereEnabled()
+                ->latest()
+                ->get()
+                ->map(fn ($credential) => [
+                    'id' => $credential->id,
+                    'alias' => $credential->alias ?: 'Unnamed device',
+                    'created_at' => $credential->created_at?->toIso8601String(),
+                    'last_used_at' => $credential->updated_at?->toIso8601String(),
+                ])
+                ->values(),
+            // Lets the "Add this device" form skip the password field while a
+            // recent confirmation is still valid.
+            'passwordRecentlyConfirmed' => time() - $confirmedAt < (int) config('auth.password_timeout', 10800),
         ]);
     }
 

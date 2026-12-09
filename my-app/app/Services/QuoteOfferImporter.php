@@ -71,6 +71,9 @@ class QuoteOfferImporter
             'aircraft_type' => $offer['aircraft_type'],
             'aircraft_registration' => $offer['aircraft_registration'],
             'offered_price' => $offer['offered_price'],
+            // The operator's own price, frozen at what the email said —
+            // commission and the client Price never touch it.
+            'operator_price' => $offer['offered_price'],
             'offered_currency' => $offer['offered_currency'],
             'year_of_make' => $offer['year_of_make'],
             'max_pax' => $offer['max_pax'],
@@ -78,6 +81,11 @@ class QuoteOfferImporter
             'flight_duration' => $offer['flight_duration'],
             'raw_email_body' => $rawBody,
             'tail_id' => $tailId,
+            // Explicit despite also being the column default (see the
+            // migration that added it) — this method only ever deals in
+            // parsed-from-email offers, so it should say so regardless of
+            // what the schema defaults to.
+            'source' => 'email',
         ]);
     }
 

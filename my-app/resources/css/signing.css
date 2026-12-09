@@ -1,0 +1,778 @@
+/*
+ * Public signing pages. Plain CSS (no Tailwind) so this bundle stays tiny and
+ * independent of the admin app. Visual language follows the contract PDF:
+ * white paper, hairline grey rules, small uppercase section titles. The
+ * accent is the copper of the Premier Sky logo (public/images/logo.png).
+ */
+:root {
+    /*
+     * Brand palette, from the logo's copper (median #b86c52). The logo shade
+     * itself is only 3.96:1 on white, so it's used for lines and borders,
+     * never text; text and buttons use the deeper copper from the same
+     * gradient. Contrast (WCAG): --brand 5.7:1 on white / 5.2:1 on
+     * --brand-tint; --brand-dark 8.2:1 / 7.5:1; white text on --brand 5.7:1.
+     */
+    --brand: #9c5238;        /* main: text accents, buttons, icons, focus */
+    --brand-dark: #7a3f2b;   /* hover / pressed */
+    --brand-tint: #fdf7f4;   /* very light: highlighted backgrounds */
+    --brand-line: #b86c52;   /* the logo copper: decorative lines, 3.96:1 */
+    --brand-border: #ebd3c8; /* soft dividers inside tinted areas */
+    --ink: #111827;
+    --ink-2: #374151;
+    --muted: #6b7280;
+    --rule: #e5e7eb;
+    --paper: #ffffff;
+    --page: #f7f7f5;
+    --danger: #b42318;
+    --danger-soft: #fef3f2;
+    --radius: 10px;
+    color-scheme: light;
+    accent-color: var(--brand);
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+}
+
+body.sg-body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+
+.sg-header {
+    background: var(--paper);
+    border-bottom: 3px solid #000000;
+    padding: 14px 16px calc(14px);
+    padding-top: max(14px, env(safe-area-inset-top));
+    text-align: center;
+}
+
+.sg-logo {
+    height: 34px;
+    width: auto;
+}
+
+.sg-main {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 20px 16px 8px;
+}
+
+.sg-footer {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 8px 16px max(24px, env(safe-area-inset-bottom));
+    text-align: center;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.sg-footer p {
+    margin: 4px 0;
+}
+
+.sg-footer-legal {
+    letter-spacing: 0.3px;
+    font-size: 11px;
+}
+
+/* ---------- Type ---------- */
+.sg-intro {
+    margin-bottom: 16px;
+}
+
+.sg-eyebrow {
+    margin: 0 0 2px;
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: #000000;
+}
+
+.sg-title {
+    margin: 0 0 8px;
+    font-size: 22px;
+    line-height: 1.25;
+    letter-spacing: -0.2px;
+}
+
+.sg-section-title {
+    margin: 0 0 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--brand-border);
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--brand);
+}
+
+.sg-strong {
+    margin: 0;
+    font-weight: 600;
+}
+
+.sg-muted {
+    margin: 4px 0 0;
+    color: var(--muted);
+}
+
+.sg-small {
+    font-size: 12.5px;
+}
+
+.sg-prewrap {
+    margin: 0;
+    white-space: pre-wrap;
+    color: var(--ink-2);
+}
+
+/* ---------- Cards ---------- */
+.sg-card {
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    padding: 16px;
+    margin-bottom: 14px;
+}
+
+.sg-grid-2 {
+    display: grid;
+    gap: 18px;
+}
+
+@media (min-width: 560px) {
+    .sg-grid-2 {
+        grid-template-columns: 1fr 1fr;
+    }
+}
+
+/* ---------- Itinerary ---------- */
+.sg-legs {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.sg-leg {
+    padding: 16px 0;
+    border-bottom: 1px solid var(--rule);
+}
+
+.sg-leg:first-child {
+    padding-top: 2px;
+}
+
+.sg-leg:last-child {
+    border-bottom: 0;
+}
+
+/* LEG 1 · THU, 10 DEC 2026 · 5 PASSENGERS */
+.sg-leg-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    margin: 0 0 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.sg-leg-number {
+    font-weight: 700;
+    color: var(--brand);
+}
+
+.sg-leg-route {
+    display: grid;
+    /* Equal sides and a fixed middle: every leg lines up under the others. */
+    grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1fr);
+    grid-template-areas:
+        'dep-code plane    arr-code'
+        'dep-name .        arr-name'
+        'dep-time duration arr-time';
+    column-gap: 0;
+}
+
+.sg-leg-group {
+    display: contents;
+}
+
+.sg-leg-code {
+    display: flex;
+    align-items: center; /* the rule sits at the codes' vertical centre */
+    gap: 8px;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    line-height: 1.1;
+}
+
+.sg-leg-dep-code { grid-area: dep-code; }
+.sg-leg-arr-code { grid-area: arr-code; }
+
+/* LCG ——✈—— AAL: one rule from code to code, through the plane. */
+.sg-leg-rule {
+    flex: 1;
+    min-width: 6px;
+    height: 1px;
+    background: var(--brand-line);
+}
+
+.sg-leg-plane {
+    grid-area: plane;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--brand-line);
+}
+
+.sg-leg-plane .sg-leg-rule:first-child { margin-left: -8px; }  /* meet the departure rule */
+.sg-leg-plane .sg-leg-rule:last-child { margin-right: -8px; }  /* meet the arrival rule */
+
+.sg-leg-plane svg {
+    flex: none;
+}
+
+.sg-leg-airport {
+    margin-top: 2px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.sg-leg-dep-name { grid-area: dep-name; padding-right: 8px; }
+.sg-leg-arr-name { grid-area: arr-name; padding-left: 8px; text-align: right; }
+
+/* TAKE-OFF / FLIGHT TIME / ARRIVAL: same row, all top-aligned, with the
+   same label and value sizes, so labels share one line and values another. */
+.sg-leg-stat {
+    display: flex;
+    flex-direction: column;
+    align-self: start;
+    padding-top: 12px;
+}
+
+.sg-leg-stat.sg-leg-dep-time { grid-area: dep-time; align-items: flex-start; }
+.sg-leg-stat.sg-leg-duration { grid-area: duration; align-items: center; text-align: center; }
+.sg-leg-stat.sg-leg-arr-time { grid-area: arr-time; align-items: flex-end; text-align: right; }
+
+.sg-leg-label {
+    font-size: 10px;
+    line-height: 14px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    /* Grey, still 4.8:1 on white so 10px text stays readable. */
+    color: var(--muted);
+}
+
+.sg-leg-value {
+    font-size: 17px;
+    line-height: 24px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.sg-leg-duration .sg-leg-value {
+    font-weight: 600;
+}
+
+.sg-day-offset {
+    font-size: 11px;
+    line-height: 0;
+    color: var(--muted);
+    margin-left: 2px;
+}
+
+/* ---------- Aircraft ---------- */
+.sg-details {
+    margin: 0;
+}
+
+.sg-details div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px 0;
+}
+
+.sg-details dt {
+    color: var(--muted);
+}
+
+.sg-details dd {
+    margin: 0;
+    font-weight: 600;
+    text-align: right;
+}
+
+/* ---------- Price ---------- */
+.sg-price {
+    margin: 0;
+}
+
+.sg-price div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.sg-price dt {
+    color: var(--muted);
+}
+
+.sg-price dd {
+    margin: 0;
+}
+
+.sg-price-total {
+    margin-top: 4px;
+    padding-top: 8px !important;
+    border-top: 1px solid var(--rule);
+    font-weight: 700;
+    font-size: 17px;
+}
+
+.sg-price-total dt {
+    color: var(--ink) !important;
+}
+
+.sg-price-single {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Terms ---------- */
+.sg-terms {
+    max-height: 55vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+    border: 1px solid var(--brand-border);
+    border-radius: 8px;
+    background: var(--brand-tint);
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--ink-2);
+}
+
+.sg-terms:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+}
+
+.sg-terms-block + .sg-terms-block {
+    margin-top: 12px;
+}
+
+.sg-terms-title {
+    margin: 0 0 6px;
+    font-size: 13.5px;
+    letter-spacing: 0.4px;
+    color: var(--ink);
+}
+
+.sg-terms-heading {
+    margin: 0 0 4px;
+    font-size: 13px;
+    color: var(--ink);
+}
+
+.sg-terms p {
+    margin: 0 0 6px;
+}
+
+/* ---------- Buttons ---------- */
+.sg-pdf-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px;
+}
+
+.sg-pdf-actions .sg-button-secondary {
+    width: 100%;
+}
+
+/* Under the Sign button: a small gap, then the outlined download. */
+.sg-pdf-actions-under-sign {
+    margin-top: 10px;
+}
+
+.sg-pdf-actions-stacked {
+    grid-template-columns: 1fr;
+    max-width: 360px;
+    margin: 0 auto;
+}
+
+.sg-pdf-actions [data-share-state='tap-again'] {
+    background: var(--brand);
+    border-color: var(--brand-dark);
+    color: #ffffff;
+}
+
+.sg-pdf-error {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: var(--danger);
+    font-size: 13px;
+}
+
+.sg-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 12px 18px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.sg-button svg {
+    width: 18px;
+    height: 18px;
+}
+
+.sg-button-primary {
+    background: var(--brand);
+    color: #ffffff;
+    border-color: var(--brand);
+}
+
+.sg-button-primary:hover:not(:disabled) {
+    background: var(--brand-dark);
+    border-color: var(--brand-dark);
+}
+
+.sg-button-primary:active:not(:disabled) {
+    background: var(--brand-dark);
+    border-color: var(--brand-dark);
+}
+
+.sg-button-secondary:active {
+    border-color: var(--brand-dark);
+    background: var(--brand-tint);
+}
+
+.sg-link-button:hover {
+    color: var(--brand-dark);
+}
+
+.sg-button-primary:disabled {
+    background: #f3f4f6;
+    border-color: var(--rule);
+    color: var(--muted);
+    cursor: not-allowed;
+}
+
+.sg-button-secondary {
+    width: 100%;
+    background: var(--paper);
+    color: var(--ink);
+    border-color: #d1d5db;
+}
+
+.sg-button-secondary:hover {
+    border-color: var(--brand);
+    background: var(--brand-tint);
+}
+
+.sg-button-block {
+    width: 100%;
+    margin-top: 18px;
+    font-size: 16px;
+}
+
+.sg-button:focus-visible,
+.sg-link-button:focus-visible,
+.sg-input:focus-visible,
+.sg-check input:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+}
+
+.sg-link-button {
+    background: none;
+    border: 0;
+    padding: 8px 4px;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--brand);
+    text-decoration: underline;
+    text-decoration-color: var(--brand-line);
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+/* ---------- Form ---------- */
+.sg-check {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 12px;
+    margin-bottom: 16px;
+    border: 1px solid var(--brand-border);
+    border-radius: 8px;
+    background: var(--brand-tint);
+    cursor: pointer;
+    font-weight: 500;
+}
+
+.sg-check input {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    margin: 1px 0 0;
+    accent-color: var(--brand);
+}
+
+.sg-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+.sg-input {
+    display: block;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    background: var(--paper);
+    color: var(--ink);
+    /* 16px stops iOS Safari from zooming into the field on focus. */
+    font: inherit;
+    font-size: 16px;
+}
+
+.sg-input:focus {
+    border-color: var(--brand);
+}
+
+.sg-signature-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    margin-top: 18px;
+}
+
+.sg-signature-head .sg-label {
+    margin-bottom: 4px;
+}
+
+.sg-signature-wrap {
+    position: relative;
+    border: 1.5px dashed var(--brand-line);
+    border-radius: 10px;
+    background: var(--brand-tint);
+}
+
+.sg-signature-canvas {
+    display: block;
+    width: 100%;
+    /* Tall enough to sign comfortably with a thumb in portrait. */
+    height: 200px;
+    border-radius: 10px;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: crosshair;
+}
+
+.sg-signature-baseline {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 44px;
+    border-bottom: 1px solid var(--brand-border);
+    pointer-events: none;
+}
+
+.sg-legal {
+    margin-top: 12px;
+}
+
+.sg-errors {
+    margin-bottom: 16px;
+    padding: 12px 14px;
+    border: 1px solid #fecdca;
+    border-radius: 8px;
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 14px;
+}
+
+.sg-errors p {
+    margin: 0 0 4px;
+    font-weight: 600;
+}
+
+.sg-errors ul {
+    margin: 0;
+    padding-left: 18px;
+}
+
+/* ---------- State pages ---------- */
+.sg-state {
+    margin-top: 12px;
+    padding: 32px 20px;
+    text-align: center;
+}
+
+.sg-state-icon {
+    display: inline-flex;
+    width: 56px;
+    height: 56px;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 12px;
+    border-radius: 999px;
+    background: var(--brand-tint);
+    color: var(--brand);
+    box-shadow: inset 0 0 0 1px var(--brand-border);
+}
+
+.sg-state-icon svg {
+    width: 28px;
+    height: 28px;
+}
+
+.sg-state-signed .sg-state-icon {
+    background: var(--brand);
+    color: #ffffff;
+    box-shadow: none;
+}
+
+.sg-state-title {
+    margin: 0 0 4px;
+    font-size: 20px;
+}
+
+.sg-state-body {
+    margin: 14px auto 20px;
+    max-width: 440px;
+    color: var(--ink-2);
+}
+
+.sg-state-signed .sg-pdf-actions {
+    margin-top: 20px;
+    justify-items: center;
+}
+
+.sg-state-signed .sg-pdf-actions .sg-button {
+    width: 100%;
+}
+
+/* Small secondary Share, under the main download button. Still 44px tall to tap. */
+.sg-share-small {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--brand);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.sg-share-small[hidden] {
+    display: none;
+}
+
+.sg-share-small svg {
+    width: 16px;
+    height: 16px;
+}
+
+.sg-share-small:hover {
+    color: var(--brand-dark);
+    background: var(--brand-tint);
+}
+
+.sg-share-small:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+}
+
+.sg-contact-list {
+    list-style: none;
+    margin: 0 auto;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+    max-width: 360px;
+}
+
+.sg-contact-list a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 48px;
+    padding: 10px 16px;
+    border: 1px solid var(--brand-border);
+    border-radius: 10px;
+    background: var(--brand-tint);
+    color: var(--brand);
+    font-weight: 600;
+    text-decoration: none;
+    font-variant-numeric: tabular-nums;
+}
+
+.sg-contact-list a:hover {
+    border-color: var(--brand);
+    color: var(--brand-dark);
+}
+
+.sg-contact-list a:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+}
+
+.sg-state .sg-button {
+    width: 100%;
+    max-width: 360px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        transition: none !important;
+    }
+}

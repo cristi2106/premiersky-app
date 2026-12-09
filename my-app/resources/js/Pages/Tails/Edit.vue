@@ -35,6 +35,7 @@ const form = useForm({
     wifi: props.tail.wifi ?? false,
     bed: props.tail.bed ?? false,
     entertainment_system: props.tail.entertainment_system ?? false,
+    galley: props.tail.galley ?? false,
     pets_allowed: props.tail.pets_allowed ?? false,
     smoking_allowed: props.tail.smoking_allowed ?? false,
     photo_1: null,
@@ -83,7 +84,7 @@ const submit = () => {
 <template>
     <Head title="Edit Tail" />
 
-    <AdminLayout title="Edit Tail">
+    <AdminLayout title="Edit Tail" :breadcrumb="{ label: 'Database', route: 'database.index' }">
         <div class="card max-w-3xl p-6">
             <form class="space-y-6" @submit.prevent="submit">
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -234,8 +235,7 @@ const submit = () => {
                     </Link>
 
                     <PrimaryButton
-                        :class="{ 'opacity-25': form.processing }"
-                        :disabled="form.processing"
+                        :loading="form.processing"
                     >
                         Save Changes
                     </PrimaryButton>

@@ -1,0 +1,69 @@
+Accepted: TRIP02, 04 Nov 2026 LROP >> LSGG - LSGG >> LROP, Example Operator B
+Trip TRIP02
+Operator Agent, Example Operator B
+
+Buyer
+Broker Agent, Premier Sky
+( Paynode Member )
+
+Message
+Thank you for your inquiry. We are pleased to give you the following offer:
+
+Trip
+Bucharest, RO - Geneva, CH
+
+Itinerary
+04 Nov 2026 10:00 LROP Bucharest, RO - LSGG Geneva, CH 6 PAX
+05 Nov 2026 11:00 LSGG Geneva, CH - LROP Bucharest, RO 6 PAX
+
+Aircraft
+DECLINED Citation XLS+, XX-BBA (Operated by: Example Operator B Sub)
+DECLINED Citation XLS+, XX-BBB (Operated by: Example Operator B Sub)
+ACCEPTED 28,500 EUR Citation XLS+, XX-BBC
+ACCEPTED 27,500 EUR Citation XLS, XX-BBD
+
+Seller
+Operator Agent, Example Operator B
+
+
+
+Citation XLS+, XX-BBC 28,500 EUR
+
+8% higher than requested price
+
+Request ID: 900000201
+
+Year of make: 2013
+
+Max PAX: 8
+
+Itinerary Local time (UTC)
+
+Date        From      To        PAX  ETD           ETA           Tot.    NM
+04 Nov 2026 LROP, OTP LSGG, GVA 6    10:00 (08:00 UTC) 11:24 (10:24 UTC) 02:24 846
+05 Nov 2026 LSGG, GVA LROP, OTP 6    11:00 (10:00 UTC) 14:13 (12:13 UTC) 02:13 846
+
+This price is subject to availability, slots, traffic rights and schedule.
+
+Citation XLS, XX-BBD 27,500 EUR
+
+6% higher than requested price
+
+Request ID: 900000202
+
+Year of make: 2008
+
+Max PAX: 8
+
+Itinerary Local time (UTC)
+
+Date        From      To        PAX  ETD           ETA           Tot.    NM
+04 Nov 2026 LROP, OTP LSGG, GVA 6    10:00 (08:00 UTC) 11:30 (10:30 UTC) 02:30 846
+05 Nov 2026 LSGG, GVA LROP, OTP 6    11:00 (10:00 UTC) 14:20 (12:20 UTC) 02:20 846
+
+This price is subject to availability, slots, traffic rights and schedule.
+
+Created
+Fri 23 October 2026 14:40 UTC
+
+Avinode support team

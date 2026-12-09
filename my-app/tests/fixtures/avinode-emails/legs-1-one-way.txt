@@ -1,0 +1,46 @@
+Accepted: TRIP01, 18 Nov 2026 LROP >> LGAV, Example Operator A
+Trip TRIP01
+Example Operator A
+
+Buyer
+Broker Agent, Premier Sky
+( Paynode Member )
+
+Message
+Dear Premier Sky,&#10;&#10;Thank you for your inquiry, we are pleased to provide you the following quote.&#10;This offer is subject to approval, slots, permits and availability.&#10;&#10;Kind Regards,&#10;Sales Team&#10;
+
+Trip
+Bucharest, RO - Athens (athinai), GR
+
+Itinerary
+18 Nov 2026 16:15 LROP Bucharest, RO - LGAV Athens (athinai), GR 1 PAX
+
+Aircraft
+ACCEPTED 41,000 EUR Global Express XRS, XX-AAA
+
+Seller
+Example Operator A
+
+
+
+Global Express XRS, XX-AAA 41,000 EUR
+
+58% higher than requested price
+
+Request ID: 900000101
+
+Year of make: 2006
+
+Max PAX: 13
+
+Itinerary Local time (UTC)
+
+Date        From      To        PAX  ETD           ETA           Tot.    NM
+18 Nov 2026 LROP, OTP LGAV, ATH 1    16:15 (14:15 UTC) 17:44 (15:44 UTC) 01:29 411
+
+This price is subject to availability, slots, traffic rights and schedule. Please do not hesitate to contact us if you need any further information.
+
+Created
+Tue 17 November 2026 15:25 UTC
+
+Avinode support team

@@ -1,0 +1,53 @@
+Accepted: TRIP04, 17 Oct 2026 LIML >> LYTV - LYTV >> LROP - LROP >> LSZH, Example Operator D
+Trip TRIP04
+Operator Agent, Example Operator D
+
+Buyer
+Broker Agent, Premier Sky
+( Paynode Member )
+
+Message
+Thank you for your inquiry. We are pleased to give you the following offer.
+
+Trip
+Milan, IT - Multiple
+
+Itinerary
+17 Oct 2026 12:00 LIML Milan, IT - LYTV Tivat, ME 1 PAX
+17 Oct 2026 17:30 LYTV Tivat, ME - LROP Bucharest, RO 1 PAX
+19 Oct 2026 09:00 LROP Bucharest, RO - LSZH Zurich, CH 2 PAX
+
+Aircraft
+ACCEPTED 56,000 EUR Gulfstream G-280, XX-DDA (Operated by: Example Operator D Sub)
+
+Seller
+Operator Agent, Example Operator D
+( Paynode Member )
+
+
+
+Gulfstream G-280, XX-DDA 56,000 EUR
+
+-2% lower than requested price
+
+Request ID: 900000401
+
+Year of make: 2017
+
+Max PAX: 9
+
+Operated by: Example Operator D Sub
+
+Itinerary Local time (UTC)
+
+Date        From      To        PAX  ETD           ETA           Tot.    NM
+17 Oct 2026 LIML, LIN LYTV, TIV 1    12:00 (10:00 UTC) 13:23 (11:23 UTC) 01:23 447
+17 Oct 2026 LYTV, TIV LROP, OTP 1    17:30 (15:30 UTC) 19:38 (16:38 UTC) 01:08 346
+19 Oct 2026 LROP, OTP LSZH, ZRH 2    09:00 (06:00 UTC) 10:01 (08:01 UTC) 02:01 750
+
+This offer is subject to aircraft and crew availability at the time of booking.&#13;&#10;
+
+Created
+Tue 13 October 2026 06:36 UTC
+
+Avinode support team
