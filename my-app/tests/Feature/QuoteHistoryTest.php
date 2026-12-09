@@ -7,6 +7,7 @@ use App\Models\Contract;
 use App\Models\ContractLeg;
 use App\Models\QuoteOffer;
 use App\Models\QuoteRequest;
+use App\Models\Trip;
 use App\Models\User;
 use App\Services\QuoteEmailSearcher;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -40,24 +41,6 @@ class QuoteHistoryTest extends TestCase
         $this->app->instance(QuoteEmailSearcher::class, $mock);
     }
 
-    /**
-     * Whether the database lets two trip IDs differ only by case. SQLite
-     * does; MySQL/MariaDB with a case-insensitive collation (utf8mb4_unicode_ci,
-     * which dev and production use) treat them as equal, so the unique index
-     * rejects the second one and legacy case-variant duplicates can't exist.
-     */
-    private function databaseAllowsCaseVariantTripIds(): bool
-    {
-        return ! in_array(QuoteRequest::query()->getConnection()->getDriverName(), ['mysql', 'mariadb'], true);
-    }
-
-    private function skipUnlessCaseVariantDuplicatesCanExist(): void
-    {
-        if (! $this->databaseAllowsCaseVariantTripIds()) {
-            $this->markTestSkipped('The database\'s unique index on avinode_trip_id is case-insensitive, so legacy case-variant duplicates cannot exist here.');
-        }
-    }
-
     private function mockSearcherReturning(string $tripId, array $emails): void
     {
         $mock = Mockery::mock(QuoteEmailSearcher::class);
@@ -73,7 +56,7 @@ class QuoteHistoryTest extends TestCase
         $this->app->instance(QuoteEmailSearcher::class, $mock);
     }
 
-    public function test_history_lists_every_quote_request_most_recent_first(): void
+    public function test_list_shows_every_quote_newest_first(): void
     {
         $this->mockSearcherNeverCalled();
 
@@ -87,20 +70,18 @@ class QuoteHistoryTest extends TestCase
 
         $response->assertOk();
         $response->assertInertia(fn ($page) => $page
-            ->component('Quotes/Index')
-            ->has('history', 2)
-            ->where('history.0.avinode_trip_id', 'NEWONE')
-            ->where('history.1.avinode_trip_id', 'OLDONE')
+            ->component('Quotes/List')
+            ->has('quotes.data', 2)
+            ->where('quotes.data.0.avinode_trip_id', 'NEWONE')
+            ->where('quotes.data.1.avinode_trip_id', 'OLDONE')
         );
     }
 
     /**
-     * The history row's schedule column shows date, departure, and
-     * arrival (time + ICAO on both ends) — the arrival side specifically
-     * requires an offer with a detail block, which is where an arrival
-     * time actually lives (see resolveSchedule()'s doc comment).
+     * A quote saved before the route summary was stored still shows its
+     * route and first flight date, worked out from its email.
      */
-    public function test_history_shows_full_schedule_when_an_offer_has_a_detail_block(): void
+    public function test_list_shows_route_from_the_email_when_no_summary_is_stored(): void
     {
         $this->mockSearcherNeverCalled();
 
@@ -119,19 +100,18 @@ class QuoteHistoryTest extends TestCase
         $response = $this->actingAs($this->actingUser())->get(route('quotes.index'));
 
         $response->assertInertia(fn ($page) => $page
-            ->where('history.0.schedule.date', '04 Aug 2026')
-            ->where('history.0.schedule.departure_time', '18:00')
-            ->where('history.0.schedule.departure_icao', 'LFMN')
-            ->where('history.0.schedule.arrival_time', '19:35')
-            ->where('history.0.schedule.arrival_icao', 'LATI')
+            ->where('quotes.data.0.first_flight_date', '04 Aug 2026')
+            ->where('quotes.data.0.departure_icao', 'LFMN')
+            ->where('quotes.data.0.arrival_icao', 'LATI')
+            ->where('quotes.data.0.extra_legs', 0)
         );
     }
 
     /**
-     * A trip with offers but none of them quoting an arrival time still
-     * shows the departure side rather than nothing at all.
+     * An email with no operator schedule block still has the requested
+     * Itinerary line to take the route from.
      */
-    public function test_history_falls_back_to_departure_only_when_no_offer_has_an_arrival_time(): void
+    public function test_list_route_comes_from_the_itinerary_line_without_a_detail_block(): void
     {
         $this->mockSearcherNeverCalled();
 
@@ -149,15 +129,15 @@ class QuoteHistoryTest extends TestCase
         $response = $this->actingAs($this->actingUser())->get(route('quotes.index'));
 
         $response->assertInertia(fn ($page) => $page
-            ->where('history.0.schedule.departure_icao', 'LFMN')
-            ->where('history.0.schedule.arrival_time', null)
+            ->where('quotes.data.0.departure_icao', 'LFMN')
+            ->where('quotes.data.0.arrival_icao', 'LATI')
         );
     }
 
     /**
-     * A trip with no offers yet (still pending) has no schedule to show.
+     * A trip with no offers yet (still pending) has no route to show.
      */
-    public function test_history_schedule_is_null_when_the_trip_has_no_offers(): void
+    public function test_list_route_is_empty_when_the_trip_has_no_offers(): void
     {
         $this->mockSearcherNeverCalled();
 
@@ -165,10 +145,13 @@ class QuoteHistoryTest extends TestCase
 
         $response = $this->actingAs($this->actingUser())->get(route('quotes.index'));
 
-        $response->assertInertia(fn ($page) => $page->where('history.0.schedule', null));
+        $response->assertInertia(fn ($page) => $page
+            ->where('quotes.data.0.departure_icao', null)
+            ->where('quotes.data.0.first_flight_date', null)
+        );
     }
 
-    public function test_history_shows_offers_count_and_status(): void
+    public function test_list_shows_offers_count_and_status(): void
     {
         $this->mockSearcherNeverCalled();
 
@@ -184,8 +167,8 @@ class QuoteHistoryTest extends TestCase
         $response = $this->actingAs($this->actingUser())->get(route('quotes.index'));
 
         $response->assertInertia(fn ($page) => $page
-            ->where('history.0.offers_count', 1)
-            ->where('history.0.status', 'offers_received')
+            ->where('quotes.data.0.offers_count', 1)
+            ->where('quotes.data.0.status', 'draft')
         );
     }
 
@@ -277,20 +260,21 @@ class QuoteHistoryTest extends TestCase
     }
 
     /**
-     * On MySQL/MariaDB the unique index itself refuses a trip ID that differs
-     * from an existing one only by case: the database backs up the
-     * normalization, so case-variant duplicates can't come back.
+     * The Avinode trip ID is unique per trip, not per quote: a second
+     * quote with the same Avinode ID (any casing) joins the same trip as
+     * its next version, and the database itself refuses a second trip.
      */
-    public function test_the_database_rejects_a_case_variant_duplicate_trip_id(): void
+    public function test_a_case_variant_avinode_id_joins_the_same_trip(): void
     {
-        if ($this->databaseAllowsCaseVariantTripIds()) {
-            $this->markTestSkipped('This database compares trip IDs case-sensitively.');
-        }
+        $first = QuoteRequest::create(['avinode_trip_id' => 'CASE1', 'status' => 'pending']);
+        $second = QuoteRequest::create(['avinode_trip_id' => 'case1', 'status' => 'pending']);
 
-        QuoteRequest::create(['avinode_trip_id' => 'CASE1', 'status' => 'pending']);
+        $this->assertSame($first->trip_id, $second->trip_id);
+        $this->assertSame('CASE1', $second->avinode_trip_id);
+        $this->assertSame(2, $second->version);
 
         $this->expectException(UniqueConstraintViolationException::class);
-        QuoteRequest::create(['avinode_trip_id' => 'case1', 'status' => 'pending']);
+        Trip::create(['code' => 'ZZZZ', 'avinode_trip_id' => 'CASE1']);
     }
 
     /**
@@ -310,42 +294,6 @@ class QuoteHistoryTest extends TestCase
         $response->assertInertia(fn ($page) => $page->where('quoteRequest.id', $existing->id));
 
         $this->assertSame(1, QuoteRequest::count());
-    }
-
-    /**
-     * Legacy case-variant duplicates (rows created before this
-     * normalization existed) collapse to a single history entry — the
-     * one with more offers imported wins, and "first searched" reflects
-     * whichever of the two rows is actually older.
-     */
-    public function test_history_collapses_legacy_case_variant_duplicates_into_one_row(): void
-    {
-        $this->skipUnlessCaseVariantDuplicatesCanExist();
-        $this->mockSearcherNeverCalled();
-
-        $older = QuoteRequest::create(['avinode_trip_id' => 'DUPE1', 'status' => 'pending']);
-        $older->created_at = now()->subDay();
-        $older->save();
-
-        $newer = QuoteRequest::create(['avinode_trip_id' => 'dupe1', 'status' => 'offers_received']);
-        $newer->offers()->create([
-            'operator_name' => 'Test Air',
-            'aircraft_type' => 'Challenger 604',
-            'offered_price' => 10000,
-            'offered_currency' => 'EUR',
-            'raw_email_body' => '',
-        ]);
-
-        $response = $this->actingAs($this->actingUser())->get(route('quotes.index'));
-
-        $response->assertInertia(fn ($page) => $page
-            ->has('history', 1)
-            ->where('history.0.avinode_trip_id', 'DUPE1')
-            ->where('history.0.id', $newer->id) // more offers wins
-            ->where('history.0.offers_count', 1)
-            ->where('history.0.status', 'offers_received')
-            ->where('history.0.first_searched_at', $older->created_at->toIso8601String())
-        );
     }
 
     /**
@@ -374,61 +322,23 @@ class QuoteHistoryTest extends TestCase
         $this->assertSame(0, QuoteOffer::count());
     }
 
-    /**
-     * The history list collapses legacy case-variant duplicate rows into
-     * one entry, so deleting that entry has to take every row for the
-     * trip ID with it — otherwise the trip reappears from the leftover.
-     */
-    public function test_deleting_a_trip_also_removes_legacy_case_variant_duplicates(): void
+    public function test_deleting_one_quote_of_a_trip_keeps_the_others_and_the_trip(): void
     {
-        $this->skipUnlessCaseVariantDuplicatesCanExist();
-        $canonical = QuoteRequest::create(['avinode_trip_id' => 'DUPKILL', 'status' => 'offers_received']);
-        $canonical->offers()->create([
-            'operator_name' => 'Test Air',
-            'aircraft_type' => 'Challenger 604',
-            'offered_price' => 10000,
-            'offered_currency' => 'EUR',
-            'raw_email_body' => '',
-        ]);
-        $duplicate = QuoteRequest::create(['avinode_trip_id' => 'dupkill', 'status' => 'pending']);
+        $first = QuoteRequest::create(['avinode_trip_id' => 'KEEPQ1', 'status' => 'pending']);
+        $second = QuoteRequest::create(['avinode_trip_id' => 'KEEPQ1', 'status' => 'pending']);
 
         $this->actingAs($this->actingUser())
-            ->delete(route('quote-requests.destroy', $canonical))
+            ->delete(route('quote-requests.destroy', $second))
             ->assertRedirect(route('quotes.index'));
 
-        $this->assertDatabaseMissing('quote_requests', ['id' => $canonical->id]);
-        $this->assertDatabaseMissing('quote_requests', ['id' => $duplicate->id]);
-        $this->assertSame(0, QuoteRequest::count());
-    }
-
-    /**
-     * "Clear History" wipes every QuoteRequest and quote_offers row.
-     */
-    public function test_clear_history_removes_every_trip_and_offer(): void
-    {
-        $first = QuoteRequest::create(['avinode_trip_id' => 'WIPE1', 'status' => 'offers_received']);
-        $first->offers()->create([
-            'operator_name' => 'Test Air',
-            'aircraft_type' => 'Challenger 604',
-            'offered_price' => 10000,
-            'offered_currency' => 'EUR',
-            'raw_email_body' => '',
-        ]);
-        QuoteRequest::create(['avinode_trip_id' => 'WIPE2', 'status' => 'pending']);
-
-        $this->actingAs($this->actingUser())
-            ->delete(route('quote-requests.clear-history'))
-            ->assertRedirect(route('quotes.index'))
-            ->assertSessionHas('success');
-
-        $this->assertSame(0, QuoteRequest::count());
-        $this->assertSame(0, QuoteOffer::count());
+        $this->assertDatabaseHas('quote_requests', ['id' => $first->id]);
+        $this->assertDatabaseMissing('quote_requests', ['id' => $second->id]);
+        $this->assertDatabaseHas('trips', ['id' => $first->trip_id]);
     }
 
     /**
      * The guarantee: a Contract created by the real "Generate Contract"
-     * flow is a standalone record — nothing in contracts/contract_legs
-     * points back at a quote — so deleting the trip it came from (and
+     * flow is linked only through the trip, never to the quote — so deleting the trip it came from (and
      * every quote_offers row with it) leaves that Contract and its leg
      * byte-for-byte unchanged.
      */

@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Controllers\Concerns\RetriesOnReferenceCollision;
 use App\Models\AircraftSpeedReference;
 use App\Models\Airport;
 use App\Models\Contract;
@@ -15,7 +14,6 @@ use App\Services\AircraftTypeMatcher;
 use App\Services\FlightCalculator;
 use App\Services\OfferPhotoResolver;
 use App\Services\QuoteOfferPresenter;
-use App\Services\SequentialReferenceGenerator;
 use App\Services\TripScheduleResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -28,8 +26,6 @@ use Throwable;
 
 class QuoteOfferController extends Controller
 {
-    use RetriesOnReferenceCollision;
-
     /**
      * Adds an offer by hand — for an operator that responded by phone or
      * another channel instead of email, so the Quotes module isn't limited
@@ -46,11 +42,11 @@ class QuoteOfferController extends Controller
      * TripScheduleResolver, which simply skips an offer with no
      * itinerary).
      *
-     * A full Inertia redirect back to quotes.index, not a JSON response —
+     * A full Inertia redirect back to the quote (quotes.show), not a JSON response —
      * unlike update()'s single-field patch, a brand new offer changes
      * several things this page shows at once (the offers list itself, the
-     * request's status once it flips to "offers_received", the search
-     * history row's offer count) and QuoteController::index() already
+     * request's status once it flips to "offers_received", the
+     * Quotes list's offer count) and QuoteController::index() already
      * knows how to (re)compute all of them consistently; duplicating that
      * here would just be a second place for them to drift apart.
      */
@@ -91,7 +87,7 @@ class QuoteOfferController extends Controller
             $quoteRequest->update(['status' => 'offers_received']);
         }
 
-        return Redirect::route('quotes.index', $this->quoteReturnRouteParams($quoteRequest))
+        return Redirect::route('quotes.show', $quoteRequest)
             ->with('success', 'Offer added.');
     }
 
@@ -242,7 +238,7 @@ class QuoteOfferController extends Controller
         // pdfHint) — the button itself is disabled without a client
         // selected, this is just the server not trusting that alone.
         if ($quoteRequest->client === null) {
-            return Redirect::route('quotes.index', $this->quoteReturnRouteParams($quoteRequest))
+            return Redirect::route('quotes.show', $quoteRequest)
                 ->with('contractError', 'Select a client before generating a contract.');
         }
 
@@ -257,7 +253,7 @@ class QuoteOfferController extends Controller
             : $this->legSpecsFromParsedSchedule($quoteRequest, $presenter, $scheduleResolver);
 
         if ($legSpecs === null) {
-            return Redirect::route('quotes.index', $this->quoteReturnRouteParams($quoteRequest))
+            return Redirect::route('quotes.show', $quoteRequest)
                 ->with('contractError', 'Could not create a contract — no flight schedule was found for this trip.');
         }
 
@@ -271,16 +267,15 @@ class QuoteOfferController extends Controller
 
         $contract = null;
 
-        $this->retryOnReferenceCollision(function () use (
+        DB::transaction(function () use (
             &$contract, $quoteRequest, $quoteOffer, $aircraftSpeedReferenceId, $legSpecs, $calculator
         ) {
-            DB::transaction(function () use (
-                &$contract, $quoteRequest, $quoteOffer, $aircraftSpeedReferenceId, $legSpecs, $calculator
-            ) {
-                $contract = Contract::create([
+                // Same trip as the quote: "K7QX-Q1" -> "K7QX-C" (a second
+                // contract for the trip "K7QX-C2"). A quote from before trips
+                // existed has none, and the contract starts its own (see Contract).
+                $contract = (new Contract)->forceFill(['trip_id' => $quoteRequest->trip_id])->fill([
                     'client_id' => $quoteRequest->client_id,
                     'aircraft_speed_reference_id' => $aircraftSpeedReferenceId,
-                    'reference_number' => SequentialReferenceGenerator::next(Contract::class, 'reference_number'),
                     // offered_price + commission, already combined — see
                     // QuoteOffer::calculateFinalPrice() — falling back to
                     // the bare offered price only if no commission has
@@ -295,6 +290,7 @@ class QuoteOfferController extends Controller
                     'vat_percentage' => 0,
                     'status' => 'draft',
                 ]);
+                $contract->save();
 
                 foreach ($legSpecs as $index => $spec) {
                     $this->createLegFromSchedule(
@@ -303,7 +299,11 @@ class QuoteOfferController extends Controller
                         $spec['flight_date'], $spec['departure_time'], $spec['pax'], $calculator
                     );
                 }
-            });
+
+                // "Converted to contract" on the Quotes list.
+                if ($quoteRequest->converted_at === null) {
+                    $quoteRequest->forceFill(['converted_at' => now()])->save();
+                }
         });
 
         return Redirect::route('contracts.edit', $contract)
@@ -467,20 +467,5 @@ class QuoteOfferController extends Controller
     private function findAirportByIcao(?string $icao): ?Airport
     {
         return $icao !== null ? Airport::where('icao_code', $icao)->first() : null;
-    }
-
-    /**
-     * Route params to land back on this quote's own offer page — trip_id
-     * (plus the "don't re-pull" view flag) for an email-pulled quote, or
-     * quote_request_id for one with no avinode_trip_id at all (a
-     * manually-created quote — see QuoteRequestController::store() — has
-     * nothing to search the mailbox by, the same reason
-     * QuoteController::index() only ever opens one by id).
-     */
-    private function quoteReturnRouteParams(QuoteRequest $quoteRequest): array
-    {
-        return $quoteRequest->avinode_trip_id !== null
-            ? ['trip_id' => $quoteRequest->avinode_trip_id, 'view' => 1]
-            : ['quote_request_id' => $quoteRequest->id];
     }
 }

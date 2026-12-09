@@ -24,6 +24,11 @@ const props = defineProps({
         type: Object,
         required: true,
     },
+    // The quote(s) of the same trip: [{ id, reference }].
+    tripQuotes: {
+        type: Array,
+        default: () => [],
+    },
 });
 
 const locked = computed(() => props.signing.locked);
@@ -95,9 +100,9 @@ const submit = () => {
 </script>
 
 <template>
-    <Head :title="`Edit Contract ${contract.reference_number}`" />
+    <Head :title="`Edit Contract ${contract.reference}`" />
 
-    <AdminLayout :title="`Edit Contract — ${contract.reference_number}`">
+    <AdminLayout :title="`Edit Contract — ${contract.reference}`">
         <div
             v-if="status"
             class="mb-6 max-w-4xl rounded-lg bg-green-50 px-4 py-3 text-sm font-medium text-green-700"
@@ -105,10 +110,22 @@ const submit = () => {
             {{ status }}
         </div>
 
+        <p v-if="tripQuotes.length" class="mb-4 flex max-w-4xl flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-600">
+            <span>Quote{{ tripQuotes.length === 1 ? '' : 's' }} for this trip:</span>
+            <Link
+                v-for="quote in tripQuotes"
+                :key="quote.id"
+                :href="route('quotes.show', quote.id)"
+                class="font-semibold text-accent-700 hover:underline"
+            >
+                {{ quote.reference }}
+            </Link>
+        </p>
+
         <ContractSignaturePanel
             class="mb-6 max-w-4xl"
             :contract-id="contract.id"
-            :reference="contract.reference_number"
+            :reference="contract.reference"
             :signing="signing"
         />
 

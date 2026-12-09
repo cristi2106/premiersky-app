@@ -28,6 +28,10 @@ const props = defineProps({
     // the full width equally, 44px tall, icon + label side by side; on
     // narrow phones (under 390px: iPhone SE, mini) the label sits under the icon in small text.
     fill: { type: Boolean, default: false },
+    // The PDF can't be made yet: the button stays in place (so rows line
+    // up) but is disabled, with `disabledReason` as its tooltip.
+    disabled: { type: Boolean, default: false },
+    disabledReason: { type: String, default: '' },
 });
 
 const state = ref('idle'); // idle | loading | tap-again | failed
@@ -46,7 +50,7 @@ const size = computed(() => {
 
     return 'min-h-[44px] gap-2 rounded-lg px-4 text-sm';
 });
-const base = computed(() => `inline-flex items-center justify-center whitespace-nowrap font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 ${size.value}`);
+const base = computed(() => `inline-flex items-center justify-center whitespace-nowrap font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white ${size.value}`);
 const outline = computed(() => `${base.value} border border-gray-300 bg-white text-gray-900 hover:bg-gray-50`);
 const solid = computed(() => `${base.value} border border-gray-900 bg-gray-900 text-white hover:bg-gray-800`);
 const icon = computed(() => (props.compact ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'));
@@ -56,7 +60,7 @@ const labelClass = computed(() => (props.compact ? 'sr-only min-[1440px]:not-sr-
 const warm = () => prefetchPdf(props.url, props.filename).catch(() => {});
 
 async function download() {
-    if (state.value === 'loading') return;
+    if (props.disabled || state.value === 'loading') return;
     state.value = 'loading';
     const result = await sharePdf(props.url, props.filename);
     state.value = result === 'tap-again' ? 'tap-again' : result === 'failed' || result === 'gone' ? 'failed' : 'idle';
@@ -65,12 +69,15 @@ async function download() {
 
 <template>
     <div class="flex items-center" :class="compact ? 'flex-nowrap gap-1.5' : fill ? 'w-full flex-wrap gap-2' : 'flex-wrap gap-2'">
+        <!-- Buttons that go before Download, same classes as the default slot. -->
+        <slot name="before" :button-class="outline" :label-class="labelClass" :icon-class="icon" />
         <button
             type="button"
             :class="primary || state === 'tap-again' ? solid : outline"
-            :title="compact ? (state === 'failed' ? 'Couldn\'t load the PDF. Try again.' : buttonLabel) : undefined"
+            :title="disabled ? disabledReason || undefined : compact ? (state === 'failed' ? 'Couldn\'t load the PDF. Try again.' : buttonLabel) : undefined"
             :aria-busy="state === 'loading'"
-            @touchstart.passive="warm"
+            :disabled="disabled"
+            @touchstart.passive="disabled || warm()"
             @click="download"
         >
             <Loader2 v-if="state === 'loading'" :class="[icon, 'animate-spin']" aria-hidden="true" />

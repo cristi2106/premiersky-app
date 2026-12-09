@@ -2,18 +2,17 @@
 import AdminLayout from '@/Layouts/AdminLayout.vue';
 import AddOfferModal from '@/Components/AddOfferModal.vue';
 import CreateManualQuoteModal from '@/Components/CreateManualQuoteModal.vue';
-import DangerButton from '@/Components/DangerButton.vue';
 import EmptyState from '@/Components/EmptyState.vue';
 import InputLabel from '@/Components/InputLabel.vue';
-import Modal from '@/Components/Modal.vue';
 import PdfActions from '@/Components/PdfActions.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
-import QuoteHistoryList from '@/Components/QuoteHistoryList.vue';
 import QuoteOfferCard from '@/Components/QuoteOfferCard.vue';
 import SearchableSelect from '@/Components/SearchableSelect.vue';
 import SecondaryButton from '@/Components/SecondaryButton.vue';
 import TextInput from '@/Components/TextInput.vue';
-import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
+import { ArrowLeft } from 'lucide-vue-next';
+import { quoteListUrl } from '@/utils/quoteListUrl';
 import { computed, ref } from 'vue';
 
 const props = defineProps({
@@ -53,10 +52,6 @@ const props = defineProps({
         type: Object,
         default: null,
     },
-    history: {
-        type: Array,
-        default: () => [],
-    },
     // Set only when QuoteOfferController::generateContract() bailed out
     // before creating anything (no client selected, or no confident
     // schedule to build a leg from) and redirected back here instead of
@@ -75,7 +70,7 @@ const pulling = ref(false);
 
 const RELOAD_KEYS = [
     'tripId', 'emails', 'totalMatches', 'truncated', 'searchScope',
-    'searchError', 'pulled', 'offers', 'quoteRequest', 'history',
+    'searchError', 'pulled', 'offers', 'quoteRequest',
 ];
 
 const pullEmails = () => {
@@ -101,110 +96,6 @@ const pullEmails = () => {
         }
     );
 };
-
-// --- Search history ---
-//
-// Loading a past trip ID from history is a full navigation (not a
-// preserveState partial reload like pullEmails above) — every field on
-// the page genuinely changes when switching trips, and remounting lets
-// tripIdInput, priceSort, the client picker etc. all just re-initialize
-// from the freshly loaded props instead of needing to be reset by hand.
-
-// Tracks which single history row has a request in flight, so only that
-// row's button shows a spinner rather than the whole page looking busy.
-const historyBusyId = ref(null);
-
-const historyModalOpen = ref(false);
-
-// By id, not trip_id — works identically for an email-pulled quote and a
-// manually-created one (which has no avinode_trip_id to route by at all —
-// see QuoteRequestController::store()). QuoteController::index() resolves
-// this straight to the exact row this list already picked as canonical
-// for its group, so it's never a different lookup than trip_id+view=1
-// used to be — see that method's own doc comment.
-const viewHistoryItem = (item) => {
-    if (historyBusyId.value !== null) {
-        return;
-    }
-
-    historyBusyId.value = item.id;
-    historyModalOpen.value = false;
-
-    router.get(
-        route('quotes.index'),
-        { quote_request_id: item.id },
-        { onFinish: () => { historyBusyId.value = null; } }
-    );
-};
-
-const refreshHistoryItem = (item) => {
-    if (historyBusyId.value !== null) {
-        return;
-    }
-
-    historyBusyId.value = item.id;
-
-    router.get(
-        route('quotes.index'),
-        { trip_id: item.avinode_trip_id },
-        { onFinish: () => { historyBusyId.value = null; } }
-    );
-};
-
-// --- Deleting history ---
-//
-// Both actions hard-delete the QuoteRequest(s) and (via ON DELETE CASCADE
-// on quote_offers.quote_request_id, reinforced server-side) their offers.
-// A Contract already generated from one of those offers is a standalone
-// record with no link back to the quote, so it is never touched — see
-// QuoteRequestController::destroy(). Shared useForm: only one confirm
-// modal is ever open at a time, so one `processing` flag is enough.
-const deleteForm = useForm({});
-// The history row awaiting a per-trip delete confirmation, or null.
-const historyItemPendingDeletion = ref(null);
-// Whether the "clear everything" confirmation is open.
-const clearHistoryConfirmOpen = ref(false);
-
-const confirmHistoryItemDeletion = (item) => {
-    if (historyBusyId.value !== null) {
-        return;
-    }
-    historyItemPendingDeletion.value = item;
-};
-
-const confirmClearHistory = () => {
-    clearHistoryConfirmOpen.value = true;
-};
-
-const closeDeleteModals = () => {
-    historyItemPendingDeletion.value = null;
-    clearHistoryConfirmOpen.value = false;
-};
-
-const deleteHistoryItem = () => {
-    deleteForm.delete(route('quote-requests.destroy', historyItemPendingDeletion.value.id), {
-        preserveScroll: true,
-        onSuccess: closeDeleteModals,
-    });
-};
-
-const clearHistory = () => {
-    deleteForm.delete(route('quote-requests.clear-history'), {
-        preserveScroll: true,
-        onSuccess: () => {
-            closeDeleteModals();
-            // Nothing left for it to show — unlike a single-row delete
-            // (deleteHistoryItem above), which leaves the "view all"
-            // popup open on purpose so the rest of the list stays visible.
-            historyModalOpen.value = false;
-        },
-    });
-};
-
-// Same fallback QuoteHistoryList uses for its own rows — needed again
-// here for the delete-confirmation copy below, which isn't rendered by
-// that component.
-const historyLabel = (item) => item?.avinode_trip_id ?? item?.reference_label ?? 'Untitled quote';
 
 const formatDate = (value) => {
     if (!value) {
@@ -345,7 +236,7 @@ const quotePdfUrl = computed(() => (props.quoteRequest ? route('quote-requests.p
 // email — see AddOfferModal and QuoteOfferController::store(). Submitting
 // it is a full Inertia redirect back to this same page (not an axios
 // call), so the new offer arrives already merged into props.offers
-// alongside everything else that changes with it (status, history) —
+// alongside everything else that changes with it (status) —
 // nothing to reconcile locally here.
 const addOfferModalOpen = ref(false);
 
@@ -354,8 +245,8 @@ const addOfferModalOpen = ref(false);
 // For a trip that never came through Avinode/email at all — see
 // CreateManualQuoteModal and QuoteRequestController::store(). Submitting
 // it redirects straight to the new quote's own offer page (by
-// quote_request_id, since it has no avinode_trip_id — same reasoning as
-// viewHistoryItem() above), so there's nothing to reconcile locally here
+// id, since it has no avinode_trip_id — see QuoteController::show()),
+// so there's nothing to reconcile locally here
 // either.
 const createQuoteModalOpen = ref(false);
 
@@ -366,39 +257,48 @@ const createQuoteModalOpen = ref(false);
 // `tripId` check, which used to gate this whole section and would have
 // hidden it entirely for a manual quote.
 const hasActiveQuote = computed(() => props.tripId !== '' || props.quoteRequest !== null);
+
+// Back to the Quotes list page (and search/filters) this quote was opened
+// from — page 1 if it wasn't opened from the list.
+const allQuotesUrl = quoteListUrl(route('quotes.index', undefined, false));
 </script>
 
 <template>
     <Head title="Quotes" />
 
     <AdminLayout title="Quotes">
+        <Link
+            :href="allQuotesUrl"
+            class="-ml-2 mb-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-gray-600 transition hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 sm:min-h-0 sm:py-1"
+        >
+            <ArrowLeft class="h-4 w-4" aria-hidden="true" />
+            All quotes
+        </Link>
+
+        <!-- Our reference ("K7QX-Q1") and the contract(s) of the same trip. -->
+        <div v-if="quoteRequest" class="mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <h2 class="text-lg font-semibold text-gray-900">{{ quoteRequest.reference }}</h2>
+            <span v-if="quoteRequest.avinode_trip_id" class="text-sm text-gray-500">Avinode {{ quoteRequest.avinode_trip_id }}</span>
+            <span v-if="quoteRequest.trip_contracts?.length" class="text-sm text-gray-600">
+                Contract{{ quoteRequest.trip_contracts.length === 1 ? '' : 's' }}:
+                <Link
+                    v-for="(contract, index) in quoteRequest.trip_contracts"
+                    :key="contract.id"
+                    :href="route('contracts.edit', contract.id)"
+                    class="font-semibold text-accent-700 hover:underline"
+                    :class="{ 'ml-2': index > 0 }"
+                >
+                    {{ contract.reference }}
+                </Link>
+            </span>
+        </div>
+
         <div
             v-if="contractError"
             class="mb-6 rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
         >
             {{ contractError }}
         </div>
-
-        <!-- Search history — every trip ID already searched, plus every
-             manually-created quote, so none of them have to be remembered
-             or retyped. The full list (up to the 100
-             QuoteController::searchHistory() sends down), with Refresh,
-             Delete and Clear History, lives entirely in the popup below —
-             this button is just the entry point, with a count badge so
-             the total is visible without opening it. -->
-        <SecondaryButton
-            v-if="history.length > 0"
-            type="button"
-            @click="historyModalOpen = true"
-        >
-            <svg class="h-4 w-4 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            Search History
-            <span class="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-gray-100 px-1.5 text-xs font-semibold text-gray-700">
-                {{ history.length }}
-            </span>
-        </SecondaryButton>
 
         <div class="mt-6 flex flex-col gap-4 sm:flex-row">
             <div class="card flex-1 p-4 sm:p-6">
@@ -493,8 +393,8 @@ const hasActiveQuote = computed(() => props.tripId !== '' || props.quoteRequest 
             <p v-else-if="tripId" class="mt-6 text-sm text-gray-600">
                 Showing previously imported offers for
                 <span class="font-medium text-gray-900">{{ tripId }}</span>
-                from search history — the mailbox wasn't checked again. Use
-                Refresh above to pull the latest.
+                — the mailbox wasn't checked again. Use Pull Emails above to
+                pull the latest.
             </p>
             <p v-else class="mt-6 text-sm text-gray-600">
                 Manually created quote<span v-if="quoteRequest?.reference_label">
@@ -739,106 +639,5 @@ const hasActiveQuote = computed(() => props.tripId !== '' || props.quoteRequest 
             @close="createQuoteModalOpen = false"
         />
 
-        <!-- Full search history (up to the 100
-             QuoteController::searchHistory() sends down), opened from the
-             "Search History" button above. Clicking a row loads whatever's
-             already stored (no mailbox hit); Refresh is the explicit way
-             to pull an email-pulled trip fresh instead (not offered for a
-             manual quote — see QuoteHistoryList). -->
-        <Modal :show="historyModalOpen" max-width="4xl" @close="historyModalOpen = false">
-            <div class="p-6">
-                <div class="flex items-start justify-between gap-4">
-                    <h2 class="text-lg font-medium text-gray-900">
-                        Search history ({{ history.length }})
-                    </h2>
-
-                    <button
-                        type="button"
-                        class="shrink-0 inline-flex items-center rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-600 transition duration-150 ease-in-out hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60"
-                        :disabled="historyBusyId !== null"
-                        @click="confirmClearHistory"
-                    >
-                        Clear History
-                    </button>
-                </div>
-
-                <QuoteHistoryList
-                    class="mt-4 max-h-[60vh] overflow-y-auto"
-                    :items="history"
-                    :busy-id="historyBusyId"
-                    @view="viewHistoryItem"
-                    @refresh="refreshHistoryItem"
-                    @delete="confirmHistoryItemDeletion"
-                />
-
-                <div class="mt-6 flex justify-end">
-                    <SecondaryButton @click="historyModalOpen = false">
-                        Close
-                    </SecondaryButton>
-                </div>
-            </div>
-        </Modal>
-
-        <!-- Per-trip delete confirmation -->
-        <Modal :show="historyItemPendingDeletion !== null" @close="closeDeleteModals">
-            <div class="p-6">
-                <h2 class="text-lg font-medium text-gray-900">
-                    Delete this quote from history?
-                </h2>
-
-                <p class="mt-1 text-sm text-gray-600">
-                    <span class="font-medium text-gray-900">{{ historyLabel(historyItemPendingDeletion) }}</span>
-                    and its
-                    {{ historyItemPendingDeletion?.offers_count }}
-                    imported offer{{ historyItemPendingDeletion?.offers_count === 1 ? '' : 's' }}
-                    will be permanently deleted. This won't be recoverable. Any
-                    contract already generated from this quote is kept.
-                </p>
-
-                <div class="mt-6 flex justify-end">
-                    <SecondaryButton @click="closeDeleteModals">
-                        Cancel
-                    </SecondaryButton>
-
-                    <DangerButton
-                        class="ms-3"
-                        :loading="deleteForm.processing"
-                        @click="deleteHistoryItem"
-                    >
-                        Delete
-                    </DangerButton>
-                </div>
-            </div>
-        </Modal>
-
-        <!-- Clear-all confirmation -->
-        <Modal :show="clearHistoryConfirmOpen" @close="closeDeleteModals">
-            <div class="p-6">
-                <h2 class="text-lg font-medium text-gray-900">
-                    Clear all search history?
-                </h2>
-
-                <p class="mt-1 text-sm text-gray-600">
-                    All {{ history.length }} trip{{ history.length === 1 ? '' : 's' }}
-                    and every imported offer will be permanently deleted. This
-                    won't be recoverable. Contracts already generated from these
-                    quotes are kept.
-                </p>
-
-                <div class="mt-6 flex justify-end">
-                    <SecondaryButton @click="closeDeleteModals">
-                        Cancel
-                    </SecondaryButton>
-
-                    <DangerButton
-                        class="ms-3"
-                        :loading="deleteForm.processing"
-                        @click="clearHistory"
-                    >
-                        Clear History
-                    </DangerButton>
-                </div>
-            </div>
-        </Modal>
     </AdminLayout>
 </template>

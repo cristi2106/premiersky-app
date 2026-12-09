@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Controllers\Concerns\RetriesOnReferenceCollision;
 use App\Models\Airport;
 use App\Models\AircraftSpeedReference;
 use App\Models\QuoteOffer;
@@ -11,9 +10,9 @@ use App\Models\QuoteRequestLeg;
 use App\Models\Tail;
 use App\Services\AircraftTypeResolver;
 use App\Services\AvinodeQuoteEmailParser;
+use App\Services\QuoteRouteSummary;
 use App\Services\FlightCalculator;
 use App\Services\OfferPhotoResolver;
-use App\Services\SequentialReferenceGenerator;
 use App\Support\PdfResponse;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
@@ -29,8 +28,6 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class QuoteRequestController extends Controller
 {
-    use RetriesOnReferenceCollision;
-
     public function __construct(
         private readonly FlightCalculator $calculator,
         private readonly AircraftTypeResolver $aircraftTypes,
@@ -65,7 +62,7 @@ class QuoteRequestController extends Controller
      * "Add Offer" (QuoteOfferController::store()) adds any competing
      * options on top of that first one.
      */
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, QuoteRouteSummary $routeSummary): RedirectResponse
     {
         $data = $request->validate([
             'client_id' => ['required', 'integer', 'exists:clients,id'],
@@ -81,7 +78,7 @@ class QuoteRequestController extends Controller
 
         $quoteRequest = null;
 
-        DB::transaction(function () use (&$quoteRequest, $data) {
+        DB::transaction(function () use (&$quoteRequest, $data, $routeSummary) {
             $quoteRequest = QuoteRequest::create([
                 'avinode_trip_id' => null,
                 'client_id' => $data['client_id'],
@@ -93,9 +90,10 @@ class QuoteRequestController extends Controller
 
             $this->saveLegs($quoteRequest, $data['legs']);
             $this->createReferenceOffer($quoteRequest, $data['tail_id']);
+            $routeSummary->refresh($quoteRequest->unsetRelation('legs'));
         });
 
-        return Redirect::route('quotes.index', ['quote_request_id' => $quoteRequest->id])
+        return Redirect::route('quotes.show', $quoteRequest)
             ->with('success', 'Quote created.');
     }
 
@@ -162,7 +160,7 @@ class QuoteRequestController extends Controller
      * one), so reconciling an edited list in place would be
      * meaningfully more code for no real benefit over just replacing it.
      */
-    public function updateSchedule(Request $request, QuoteRequest $quoteRequest): RedirectResponse
+    public function updateSchedule(Request $request, QuoteRequest $quoteRequest, QuoteRouteSummary $routeSummary): RedirectResponse
     {
         abort_if($quoteRequest->avinode_trip_id !== null, 404);
 
@@ -176,13 +174,14 @@ class QuoteRequestController extends Controller
             'legs.*.pax' => ['required', 'integer', 'min:1'],
         ]);
 
-        DB::transaction(function () use ($quoteRequest, $data) {
+        DB::transaction(function () use ($quoteRequest, $data, $routeSummary) {
             $quoteRequest->update(['tail_id' => $data['tail_id']]);
             $quoteRequest->legs()->delete();
             $this->saveLegs($quoteRequest, $data['legs']);
+            $routeSummary->refresh($quoteRequest->unsetRelation('legs'));
         });
 
-        return Redirect::route('quotes.index', ['quote_request_id' => $quoteRequest->id])
+        return Redirect::route('quotes.show', $quoteRequest)
             ->with('success', 'Schedule updated.');
     }
 
@@ -249,7 +248,7 @@ class QuoteRequestController extends Controller
     /**
      * "MANUAL-2026-08-29-01" — restarts from 01 each day, taking the
      * highest existing suffix for today rather than counting rows, same
-     * reasoning as SequentialReferenceGenerator (a deleted quote
+     * reasoning as the old monthly quote numbers had (a deleted quote
      * shouldn't free up its number for reuse). Not reused as-is because
      * the format itself differs (daily, not monthly, and no DB-unique
      * constraint backs it — this is a display label the user can always
@@ -345,65 +344,41 @@ class QuoteRequestController extends Controller
      * history entirely — the QuoteRequest row(s) and every quote_offers
      * row hanging off them.
      *
-     * For an email-pulled trip, "row(s)" is plural: a trip ID can still
-     * have more than one QuoteRequest on file (legacy case-variant
-     * duplicates — see QuoteController::resolveQuoteRequest()). The
-     * history list already collapses those into one entry, so deleting
-     * must take the whole case-insensitive group with it, otherwise the
-     * trip would reappear from a leftover row on the next render. A
-     * manually-created quote (avinode_trip_id null) has no such group to
-     * begin with — see QuoteController::searchHistory()'s own groupBy —
-     * so it's always just the one row; grouping it by trip ID the same
-     * way would silently match nothing (every column comparison against
-     * NULL is false, never true, even UPPER(NULL) = '') and leave it
-     * undeleted despite the redirect looking like success, which is
-     * exactly what happened here before this null check existed.
+     * Only this one quote: other quotes of the same trip stay, and so
+     * does the trip itself, so its Trip ID is never handed out again.
+     * Refused when the trip's contract is signed. An unsigned contract
+     * stays untouched (the list warns about it before confirming).
      *
      * quote_offers and quote_request_legs both go with it via their own
      * ON DELETE CASCADE on quote_request_id (see the create_quote_offers
      * and create_quote_request_legs migrations); the explicit deletes
      * here first make that independent of whether SQLite FK enforcement
      * happens to be on for this connection. Nothing else references
-     * either table — in particular no column in `contracts`/`contract_legs`
-     * points back at a quote (a Contract created by
-     * QuoteOfferController::generateContract() copies the values it needs
-     * and keeps none of the linkage), so a contract generated from this
-     * quote is completely untouched by any of this.
+     * either table — a contract generated from this quote is linked only
+     * through the trip (contracts.trip_id), never to the quote itself, so
+     * it is completely untouched by any of this.
      */
     public function destroy(QuoteRequest $quoteRequest): RedirectResponse
     {
-        $label = $quoteRequest->avinode_trip_id !== null
-            ? strtoupper($quoteRequest->avinode_trip_id)
-            : ($quoteRequest->reference_label ?? 'this quote');
+        // Its contract is signed: never deletable, whichever way the
+        // request arrives (the button is disabled on the list as well).
+        if ($quoteRequest->hasSignedContract()) {
+            return Redirect::back(fallback: route('quotes.index'))
+                ->with('error', "{$quoteRequest->displayReference()} has a signed contract and can't be deleted.");
+        }
 
-        $requestIds = $quoteRequest->avinode_trip_id !== null
-            ? QuoteRequest::whereRaw('UPPER(avinode_trip_id) = ?', [$label])->pluck('id')
-            : collect([$quoteRequest->id]);
+        // Only this quote: other quotes of the same trip (Q1 next to Q2)
+        // stay, and so does the trip, so its Trip ID is never reissued.
+        $label = $quoteRequest->displayReference();
 
-        DB::transaction(function () use ($requestIds) {
-            QuoteOffer::whereIn('quote_request_id', $requestIds)->delete();
-            QuoteRequestLeg::whereIn('quote_request_id', $requestIds)->delete();
-            QuoteRequest::whereKey($requestIds)->delete();
+        DB::transaction(function () use ($quoteRequest) {
+            QuoteOffer::where('quote_request_id', $quoteRequest->id)->delete();
+            QuoteRequestLeg::where('quote_request_id', $quoteRequest->id)->delete();
+            $quoteRequest->delete();
         });
 
-        return Redirect::route('quotes.index')->with('success', "Removed {$label} from search history.");
-    }
-
-    /**
-     * Wipes the whole search history — every QuoteRequest and every
-     * quote_offers/quote_request_legs row. Same cascade/contract-safety
-     * notes as destroy() above; contracts are a separate table with no
-     * reference to any of this, so they all survive.
-     */
-    public function clearHistory(): RedirectResponse
-    {
-        DB::transaction(function () {
-            QuoteOffer::query()->delete();
-            QuoteRequestLeg::query()->delete();
-            QuoteRequest::query()->delete();
-        });
-
-        return Redirect::route('quotes.index')->with('success', 'Search history cleared.');
+        // Back to the list page (and search/filters) it was deleted from.
+        return Redirect::back(fallback: route('quotes.index'))->with('success', "Deleted quote {$label}.");
     }
 
     /**
@@ -434,8 +409,8 @@ class QuoteRequestController extends Controller
         // QuoteOffer::forTail()) starts with offered_price/offered_currency
         // both null — meant to be filled in on the offer page afterward —
         // but nothing stops it from being checked "selected" before that
-        // happens. Catch that here, before quotation_reference is even
-        // assigned or the PDF is attempted: buildOfferForPdf()'s total_price
+        // happens. Catch that here, before the PDF is even
+        // attempted: buildOfferForPdf()'s total_price
         // casts a null offered_price to 0.0 (never null), but offered_currency
         // passes straight through, and quotes.pdf's $formatAmount closure is
         // typed (float $amount, string $currency) — a null currency there is
@@ -451,14 +426,6 @@ class QuoteRequestController extends Controller
             400,
             "Offer for {$incompleteOffer?->aircraft_type} is missing a price — please add one before generating the PDF."
         );
-
-        if ($quoteRequest->quotation_reference === null) {
-            $this->retryOnReferenceCollision(function () use ($quoteRequest) {
-                DB::transaction(function () use ($quoteRequest) {
-                    $quoteRequest->update(['quotation_reference' => $this->nextQuotationReference()]);
-                });
-            });
-        }
 
         $itineraryLegs = $this->buildItineraryLegs($quoteRequest, $selectedOffers->first(), $parser);
         $offers = $selectedOffers->map(fn ($offer) => $this->buildOfferForPdf($offer))->all();
@@ -495,7 +462,14 @@ class QuoteRequestController extends Controller
 
         $this->stampPageNumbers($pdf);
 
-        return PdfResponse::make($pdf->output(), PdfResponse::filename('Quote', $quoteRequest->quotation_reference));
+        $output = $pdf->output();
+
+        // The Quotes list shows a quote as "Sent" from its first PDF on.
+        if ($quoteRequest->pdf_generated_at === null) {
+            $quoteRequest->forceFill(['pdf_generated_at' => now()])->saveQuietly();
+        }
+
+        return PdfResponse::make($output, PdfResponse::filename('Quote', $quoteRequest->displayReference()));
     }
 
     /**
@@ -882,23 +856,5 @@ class QuoteRequestController extends Controller
         imagedestroy($destination);
 
         return 'data:image/jpeg;base64,'.base64_encode($bytes);
-    }
-
-    /**
-     * Auto-generates the next quotation reference as "MM-YYYY/QNN", where
-     * NN restarts from 01 each calendar month — same shape as
-     * ContractController::nextReferenceNumber(), with a "Q" marker so the
-     * two sequences (and the documents they identify) are never
-     * ambiguous with one another. Deliberately independent of the Avinode
-     * trip ID, which never appears on this document at all.
-     *
-     * See SequentialReferenceGenerator for why this is a max-suffix
-     * lookup rather than a row count, and retryOnReferenceCollision() at
-     * this method's call site for how a same-instant collision with
-     * another request is handled.
-     */
-    private function nextQuotationReference(): string
-    {
-        return SequentialReferenceGenerator::next(QuoteRequest::class, 'quotation_reference', 'Q');
     }
 }

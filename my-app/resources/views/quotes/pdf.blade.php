@@ -17,7 +17,7 @@
 <html>
 <head>
     <meta charset="utf-8">
-    <title>Quotation {{ $quoteRequest->quotation_reference }}</title>
+    <title>Quotation {{ $quoteRequest->displayReference() }}</title>
     <style>
         {{-- Shared with contracts/pdf.blade.php by design — same design
              system, so most of this is intentionally identical rather than
@@ -479,7 +479,7 @@
                 <td class="logo-cell">@include('pdf.partials.logo')</td>
                 <td class="meta-cell">
                     <span class="meta-label">Quote ref</span>
-                    <span class="meta-ref">{{ $quoteRequest->quotation_reference }}</span>
+                    <span class="meta-ref">{{ $quoteRequest->displayReference() }}</span>
                     <span class="meta-gap meta-label">Generated</span>
                     <span>{{ $generatedOn }}</span>
                 </td>

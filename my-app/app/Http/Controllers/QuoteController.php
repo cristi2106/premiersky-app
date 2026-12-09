@@ -2,13 +2,18 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Contract;
 use App\Models\QuoteRequest;
-use App\Services\AvinodeQuoteEmailParser;
+use App\Models\Trip;
 use App\Services\QuoteEmailSearcher;
 use App\Services\QuoteOfferImporter;
 use App\Services\QuoteOfferPresenter;
+use App\Services\QuoteRouteSummary;
 use App\Services\TripScheduleResolver;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -25,25 +30,24 @@ class QuoteController extends Controller
      * accepted offer — a declines-only email still matched the search but
      * legitimately produces zero offers).
      *
-     * A quote can also be opened directly by its own id (`quote_request_id`)
-     * rather than by trip_id — the only way to open a manually-created
-     * quote (see QuoteRequestController::store()), which has no
-     * avinode_trip_id to resolve or search the mailbox by at all, and also
-     * how the search history list now opens every row, manual or not (see
-     * Quotes/Index.vue's viewHistoryItem()) — it never needs the
-     * case-variant-duplicate resolution resolveQuoteRequest() exists for,
-     * since a history row's own id already *is* whichever row that
-     * resolution would have picked (see searchHistory()'s own "canonical"
-     * doc comment). "Refresh" still goes through trip_id below, since only
-     * a real trip id can be searched against the mailbox at all.
+     * A quote can also be opened directly by its own id — /quotes/{id}
+     * (show()) or the older `quote_request_id` query parameter — the only
+     * way to open a manually-created quote (see
+     * QuoteRequestController::store()), which has no avinode_trip_id to
+     * resolve or search the mailbox by at all, and how the Quotes list
+     * opens every row. Pulling again still goes through trip_id, since
+     * only a real trip id can be searched against the mailbox at all.
+     *
+     * With neither a trip_id nor a quote id, this is the Quotes list —
+     * see quoteList().
      */
     public function index(
         Request $request,
         QuoteEmailSearcher $searcher,
         QuoteOfferImporter $importer,
         QuoteOfferPresenter $presenter,
-        AvinodeQuoteEmailParser $parser,
-        TripScheduleResolver $scheduleResolver
+        TripScheduleResolver $scheduleResolver,
+        QuoteRouteSummary $routeSummary
     ): Response {
         // Uppercased once, up front, so every use below — searching,
         // resolving/creating the QuoteRequest, and the value sent back to
@@ -54,10 +58,14 @@ class QuoteController extends Controller
         // duplicate QuoteRequest each time. See resolveQuoteRequest().
         $tripId = strtoupper(trim((string) $request->query('trip_id', '')));
         $quoteRequestId = $request->query('quote_request_id');
-        // Set by the search-history list's trip ID link: load whatever's
-        // already stored for that trip without hitting the mailbox again.
-        // The history list's own "Refresh" button, and the main search
-        // form above, both omit this flag to run a normal live pull.
+
+        if ($tripId === '' && $quoteRequestId === null) {
+            return $this->quoteList($request, $routeSummary);
+        }
+
+        // Load whatever's already stored for that trip without hitting the
+        // mailbox again (older links back to a quote use it). The pull
+        // form omits this flag to run a normal live pull.
         $viewOnly = $request->boolean('view');
         $emails = [];
         $totalMatches = 0;
@@ -100,6 +108,7 @@ class QuoteController extends Controller
                     $searchScope = $result['search_scope'];
 
                     $importer->importFromEmails($quoteRequest, $emails);
+                    $routeSummary->refresh($quoteRequest);
                 }
 
                 [$offers, $quoteRequestData] = $this->presentQuote($quoteRequest, $presenter, $scheduleResolver);
@@ -126,7 +135,6 @@ class QuoteController extends Controller
             'pulled' => $pulled,
             'offers' => $offers,
             'quoteRequest' => $quoteRequestData,
-            'history' => $this->searchHistory($parser, $scheduleResolver),
             // Set only when QuoteOfferController::generateContract() bails
             // out before creating anything (no confident schedule to build
             // a leg from) and redirects back here — see that method's own
@@ -163,6 +171,13 @@ class QuoteController extends Controller
 
         $quoteRequestData = [
             'id' => $quoteRequest->id,
+            'reference' => $quoteRequest->displayReference(),
+            // The contract(s) of the same trip, linked from the quote page.
+            'trip_contracts' => $quoteRequest->trip_id === null ? [] : Contract::where('trip_id', $quoteRequest->trip_id)
+                ->orderBy('version')
+                ->get(['id', 'reference'])
+                ->map(fn (Contract $contract) => ['id' => $contract->id, 'reference' => $contract->reference])
+                ->all(),
             'avinode_trip_id' => $quoteRequest->avinode_trip_id,
             'reference_label' => $quoteRequest->reference_label,
             'client' => $quoteRequest->client ? [
@@ -185,178 +200,157 @@ class QuoteController extends Controller
     }
 
     /**
-     * Finds the QuoteRequest for this (already-uppercased) trip ID,
-     * matched case-insensitively against whatever's stored — so "6jpee9"
-     * and "6JPEE9" always resolve to the same record — creating one only
-     * if none exists yet. New rows are created with $tripId as given
-     * (already normalized by the caller), so once every legacy duplicate
-     * below is resolved, this reduces to a plain unique lookup.
+     * The quote a pull of this (already-uppercased) Avinode trip ID goes
+     * into: the latest quote of the trip holding that Avinode ID, so
+     * pulling again never starts a second trip. A trip whose quotes were
+     * all deleted gets a new one on the same Trip ID ("K7QX-Q2"); an
+     * Avinode ID never seen before starts a trip (see QuoteRequest).
      *
-     * A handful of QuoteRequest rows from before this normalization
-     * existed are still on file as genuine case-variant duplicates of
-     * each other (e.g. "6JPEE9" and "6jpee9") — some with real, diverged
-     * work on both copies (different commissions chosen, even a
-     * quotation PDF already issued from each), so they can't be silently
-     * merged here. Until they're resolved, more than one row can still
-     * match; the one with the most imported offers wins (freshest data
-     * as tie-break) — searchHistory() below picks the same way, so a
-     * history row and the record clicking it resolves to always describe
-     * the same data.
+     * Quotes from before trips existed have no trip yet (until
+     * trips:backfill): those are still matched on their own Avinode ID,
+     * the one with the most offers winning, as before.
      *
-     * Never called for a manually-created quote (avinode_trip_id null) —
-     * those are only ever opened by their own id, never by trip_id (see
-     * index()'s own doc comment), so this can stay entirely unaware
-     * nullable trip IDs exist at all.
+     * Never called for a manually-created quote (avinode_trip_id null).
      */
     private function resolveQuoteRequest(string $tripId): QuoteRequest
     {
-        $existing = QuoteRequest::whereRaw('UPPER(avinode_trip_id) = ?', [$tripId])
-            ->withCount('offers')
-            ->orderByDesc('offers_count')
-            ->orderByDesc('updated_at')
-            ->first();
+        $trip = Trip::forAvinodeId($tripId);
+
+        $existing = $trip !== null
+            ? $trip->quoteRequests()->reorder('version', 'desc')->first()
+            : QuoteRequest::whereNull('trip_id')
+                ->where('avinode_trip_id', $tripId)
+                ->withCount('offers')
+                ->orderByDesc('offers_count')
+                ->orderByDesc('updated_at')
+                ->first();
 
         return $existing ?? QuoteRequest::create(['avinode_trip_id' => $tripId]);
     }
 
+
     /**
-     * Every previously searched trip ID and every manually-created quote,
-     * most recent first — powers the Quotes page's search-history list,
-     * so a trip ID already looked up once (or a quote entered by hand)
-     * never has to be remembered or retyped.
-     *
-     * Grouped case-insensitively by trip ID (rather than trusting one row
-     * per trip ID) so any legacy duplicate QuoteRequest rows — see
-     * resolveQuoteRequest()'s doc comment — never show up as separate
-     * history entries. Each group collapses to whichever row has the
-     * most offers imported (freshest data as tie-break), the same pick
-     * resolveQuoteRequest() itself makes, so clicking a trip ID here
-     * always lands on the exact record this list described. A
-     * manually-created quote (avinode_trip_id null) has no case-variant
-     * duplicate concept to begin with — see the groupBy key below — so
-     * every one of those is always its own singleton group.
-     *
-     * @return list<array<string, mixed>>
+     * One quote, by its own id — where the Quotes list's Open/Edit go, and
+     * where every action on a quote returns to, so the browser's Back
+     * button lands on the list page it came from.
      */
-    private function searchHistory(AvinodeQuoteEmailParser $parser, TripScheduleResolver $scheduleResolver): array
-    {
-        return QuoteRequest::withCount('offers')
-            ->with([
-                'offers' => fn ($query) => $query->orderBy('offered_price'),
-                'legs.departureAirport',
-                'legs.arrivalAirport',
-            ])
-            ->orderByDesc('created_at')
-            ->limit(100)
-            ->get()
-            ->groupBy(fn (QuoteRequest $quoteRequest) => $quoteRequest->avinode_trip_id !== null
-                ? strtoupper($quoteRequest->avinode_trip_id)
-                : 'manual-'.$quoteRequest->id)
-            ->map(function ($group) use ($parser, $scheduleResolver) {
-                $canonical = $group->reduce(function (?QuoteRequest $best, QuoteRequest $quoteRequest) {
-                    if ($best === null || $quoteRequest->offers_count !== $best->offers_count) {
-                        return $best === null || $quoteRequest->offers_count > $best->offers_count
-                            ? $quoteRequest
-                            : $best;
-                    }
+    public function show(
+        Request $request,
+        QuoteRequest $quoteRequest,
+        QuoteEmailSearcher $searcher,
+        QuoteOfferImporter $importer,
+        QuoteOfferPresenter $presenter,
+        TripScheduleResolver $scheduleResolver,
+        QuoteRouteSummary $routeSummary
+    ): Response {
+        $request->query->remove('trip_id');
+        $request->query->set('quote_request_id', (string) $quoteRequest->id);
 
-                    return $quoteRequest->updated_at->gt($best->updated_at) ? $quoteRequest : $best;
-                });
-
-                return [
-                    'id' => $canonical->id,
-                    'avinode_trip_id' => $canonical->avinode_trip_id !== null
-                        ? strtoupper($canonical->avinode_trip_id)
-                        : null,
-                    // The Quotes/Index.vue history list shows this in the
-                    // trip ID's place whenever avinode_trip_id is null —
-                    // see QuoteRequestController::store()/generateReferenceLabel().
-                    'reference_label' => $canonical->reference_label,
-                    // The true first-searched time for this trip ID, even
-                    // if that happened on a different (duplicate) row than
-                    // the canonical one picked above.
-                    'first_searched_at' => $group->min('created_at')->toIso8601String(),
-                    'offers_count' => $canonical->offers_count,
-                    'status' => $group->contains(fn ($quoteRequest) => $quoteRequest->status === 'offers_received')
-                        ? 'offers_received'
-                        : 'pending',
-                    'schedule' => $this->resolveSchedule($canonical, $parser, $scheduleResolver),
-                ];
-            })
-            ->sortByDesc('first_searched_at')
-            ->values()
-            ->all();
+        return $this->index($request, $searcher, $importer, $presenter, $scheduleResolver, $routeSummary);
     }
 
     /**
-     * The trip's schedule for its search-history row — date, departure,
-     * and arrival, each as its own field so the page formats them rather
-     * than parsing a pre-built string.
+     * The Quotes list: every quote, newest first, 20 per page, searchable
+     * by our reference / Trip ID (any casing), Avinode trip ID, old quote
+     * number, client and airport, filterable by
+     * status and first-flight date range. Paged and filtered in the
+     * database; the query string carries page, search and filters, so a
+     * page link, Back from a quote, or a reload all keep them.
      *
-     * A manually-created quote (avinode_trip_id null) short-circuits
-     * straight to TripScheduleResolver::summarizeLegs() — it has no raw
-     * email for AvinodeQuoteEmailParser to pull an itinerary out of at
-     * all, only quote_request_legs (see QuoteRequestController::saveLegs()).
-     *
-     * Otherwise, the date/departure side is available from any offer's
-     * raw_email_body (the "Itinerary" section is per email, shared by
-     * every offer parsed out of it — see
-     * AvinodeQuoteEmailParser::extractSimpleItinerary()), but an arrival
-     * time specifically requires that particular offer's own detail block
-     * — the top-level Itinerary line never carries one. Offers are
-     * checked cheapest-first (matching their display order everywhere
-     * else); the first one quoting an arrival time wins, falling back to
-     * the first offer's (arrival-time-less) schedule if none of them
-     * quoted one, or null if the trip has no offers yet.
-     *
-     * @return array{date: ?string, departure_time: ?string, departure_icao: ?string, arrival_time: ?string, arrival_icao: ?string}|null
+     * Client-facing figures only: no operator price or commission here.
      */
-    private function resolveSchedule(
-        QuoteRequest $quoteRequest,
-        AvinodeQuoteEmailParser $parser,
-        TripScheduleResolver $scheduleResolver
-    ): ?array {
-        if ($quoteRequest->legs->isNotEmpty()) {
-            $schedule = $scheduleResolver->summarizeLegs($quoteRequest->legs);
+    private function quoteList(Request $request, QuoteRouteSummary $routeSummary): Response
+    {
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', Rule::in(QuoteRequest::LIST_STATUSES)],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
 
-            return [
-                'date' => $schedule['departure_date'],
-                'departure_time' => $schedule['departure_time'],
-                'departure_icao' => $schedule['departure_icao'],
-                'arrival_time' => $schedule['arrival_time'],
-                'arrival_icao' => $schedule['arrival_icao'],
-            ];
-        }
+        $search = trim((string) ($filters['search'] ?? ''));
 
-        $fallback = null;
+        $quotes = QuoteRequest::query()
+            ->with(['client:id,company_name', 'trip.contracts:id,trip_id,version,reference,signed_at'])
+            ->withCount([
+                'offers',
+                'offers as selected_offers_count' => fn (Builder $q) => $q->where('selected', true),
+                'offers as unpriced_selected_offers_count' => fn (Builder $q) => $q->where('selected', true)
+                    ->where(fn (Builder $q) => $q->whereNull('offered_price')->orWhereNull('offered_currency')),
+            ])
+            ->when($search !== '', function (Builder $query) use ($search) {
+                $like = '%'.addcslashes($search, '%_\\').'%';
 
-        foreach ($quoteRequest->offers as $offer) {
-            $itinerary = $parser->findOfferItinerary(
-                $offer->raw_email_body,
-                $offer->aircraft_type,
-                $offer->aircraft_registration,
-                (float) $offer->offered_price
-            );
+                $query->where(fn (Builder $q) => $q
+                    ->where('reference', 'like', $like)
+                    ->orWhere('avinode_trip_id', 'like', $like)
+                    ->orWhere('reference_label', 'like', $like)
+                    ->orWhere('quotation_reference', 'like', $like)
+                    ->orWhere('route_search', 'like', $like)
+                    ->orWhereHas('client', fn (Builder $c) => $c->where('company_name', 'like', $like)));
+            })
+            ->when($filters['status'] ?? null, fn (Builder $q, string $status) => $q->withListStatus($status))
+            ->when($filters['from'] ?? null, fn (Builder $q, string $from) => $q->whereDate('first_flight_date', '>=', $from))
+            ->when($filters['to'] ?? null, fn (Builder $q, string $to) => $q->whereDate('first_flight_date', '<=', $to))
+            ->latest('created_at')
+            ->latest('id')
+            ->paginate(20)
+            ->onEachSide(1)
+            ->withQueryString();
 
-            if ($itinerary === null) {
-                continue;
-            }
+        return Inertia::render('Quotes/List', [
+            'quotes' => $quotes->through(fn (QuoteRequest $quoteRequest) => $this->listRow($quoteRequest, $routeSummary)),
+            'filters' => [
+                'search' => $search,
+                'status' => $filters['status'] ?? '',
+                'from' => $filters['from'] ?? '',
+                'to' => $filters['to'] ?? '',
+            ],
+        ]);
+    }
 
-            $schedule = [
-                'date' => $itinerary['departure_date'],
-                'departure_time' => $itinerary['departure_time'],
-                'departure_icao' => $itinerary['departure_icao'],
-                'arrival_time' => $itinerary['arrival_time'],
-                'arrival_icao' => $itinerary['arrival_icao'],
-            ];
+    /**
+     * @return array<string, mixed>
+     */
+    private function listRow(QuoteRequest $quoteRequest, QuoteRouteSummary $routeSummary): array
+    {
+        // Stored summary when there is one; otherwise worked out just for
+        // this row (a quote from before the summary was stored), so the
+        // row still shows its route until quotes:backfill-route-summary
+        // is run.
+        $route = $quoteRequest->leg_count !== null
+            ? $quoteRequest->only(['first_flight_date', 'route_departure_icao', 'route_arrival_icao', 'leg_count'])
+            : $routeSummary->compute($quoteRequest);
 
-            if ($schedule['arrival_time'] !== null) {
-                return $schedule;
-            }
+        $firstFlightDate = $route['first_flight_date'] ?? null;
 
-            $fallback ??= $schedule;
-        }
-
-        return $fallback;
+        return [
+            'id' => $quoteRequest->id,
+            'avinode_trip_id' => $quoteRequest->avinode_trip_id,
+            'reference_label' => $quoteRequest->reference_label,
+            'quotation_reference' => $quoteRequest->quotation_reference,
+            // Ours ("K7QX-Q1"), or the old number before trips existed.
+            'reference' => $quoteRequest->displayReference(),
+            'is_manual' => $quoteRequest->avinode_trip_id === null,
+            // Delete protection: a signed contract blocks it; an unsigned
+            // one is named in the confirmation (it stays).
+            'has_signed_contract' => $quoteRequest->hasSignedContract(),
+            'contract_references' => $quoteRequest->tripContracts()->pluck('reference')->filter()->values()->all(),
+            'client_name' => $quoteRequest->client?->company_name,
+            'departure_icao' => $route['route_departure_icao'],
+            'arrival_icao' => $route['route_arrival_icao'],
+            'extra_legs' => max(((int) $route['leg_count']) - 1, 0),
+            'first_flight_date' => $firstFlightDate !== null
+                ? Carbon::parse($firstFlightDate)->format('d M Y')
+                : null,
+            'offers_count' => $quoteRequest->offers_count,
+            'status' => $quoteRequest->listStatus(),
+            'created_at' => $quoteRequest->created_at?->format('d M Y'),
+            // The same conditions QuoteRequestController::pdf() checks
+            // before generating, so the button is only live when it works.
+            'can_download_pdf' => $quoteRequest->client_id !== null
+                && $quoteRequest->selected_offers_count > 0
+                && $quoteRequest->unpriced_selected_offers_count === 0,
+        ];
     }
 }

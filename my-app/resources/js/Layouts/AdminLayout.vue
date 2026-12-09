@@ -15,6 +15,12 @@ defineProps({
         type: String,
         default: '',
     },
+    // Use the full content width instead of the usual max-w-7xl column —
+    // for wide tables (the Quotes list).
+    fullWidth: {
+        type: Boolean,
+        default: false,
+    },
     // Small "back to <label>" link shown above the title, for pages that
     // live under a hub (e.g. Database) rather than a top-level sidebar
     // item — { label: String, route: String }.
@@ -244,7 +250,7 @@ const navigation = [
 
             <!-- Page content -->
             <main class="flex-1">
-                <div class="mx-auto max-w-7xl px-4 pb-40 pt-6 sm:px-6 md:pb-6 lg:px-8">
+                <div class="mx-auto px-4 pb-40 pt-6 sm:px-6 md:pb-6 lg:px-8" :class="fullWidth ? 'max-w-none' : 'max-w-7xl'">
                     <slot />
                 </div>
             </main>

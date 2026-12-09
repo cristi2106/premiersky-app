@@ -6,6 +6,7 @@ use App\Models\AircraftSpeedReference;
 use App\Models\Airport;
 use App\Models\Client;
 use App\Models\Contract;
+use App\Services\TripCode;
 use App\Models\ContractLeg;
 use App\Models\ContractSignatureRequest;
 use App\Models\User;
@@ -46,10 +47,12 @@ class ContractSigningTest extends TestCase
         ]);
         $aircraft = AircraftSpeedReference::create(['type_name' => 'Embraer Praetor 600', 'cruise_speed_knots' => 450]);
 
+        // A fixed Trip ID, so the contract is "K7QX-C" on every document.
+        $this->app->instance(TripCode::class, new TripCode(fn () => 'K7QX'));
+
         $this->contract = Contract::create([
             'client_id' => Client::create(['company_name' => 'Acme Holdings', 'address' => '1 Main St'])->id,
             'aircraft_speed_reference_id' => $aircraft->id,
-            'reference_number' => '12-2026/01',
             'price' => 25000,
             'currency' => 'EUR',
             'vat_percentage' => 19,
@@ -147,7 +150,7 @@ class ContractSigningTest extends TestCase
             ->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive')
             ->assertHeader('Referrer-Policy', 'no-referrer')
             ->assertSee('noindex', false)
-            ->assertSee('12-2026/01')
+            ->assertSee('K7QX-C')
             ->assertSee('Acme Holdings')
             ->assertSee('OTP')
             ->assertSee('09:30')
@@ -188,13 +191,13 @@ class ContractSigningTest extends TestCase
         $this->get(route('signing.pdf', $token))
             ->assertOk()
             ->assertHeader('Content-Type', 'application/pdf')
-            ->assertHeader('Content-Disposition', 'attachment; filename=Premier-Sky-Contract-12-2026-01.pdf')
+            ->assertHeader('Content-Disposition', 'attachment; filename=Premier-Sky-Contract-K7QX-C.pdf')
             ->assertHeader('Access-Control-Expose-Headers', 'Content-Disposition');
 
         // Preview links ask for the PDF inline.
         $this->get(route('signing.pdf', ['token' => $token, 'view' => 1]))
             ->assertOk()
-            ->assertHeader('Content-Disposition', 'inline; filename=Premier-Sky-Contract-12-2026-01.pdf');
+            ->assertHeader('Content-Disposition', 'inline; filename=Premier-Sky-Contract-K7QX-C.pdf');
     }
 
     public function test_every_pdf_is_an_uncached_attachment_named_after_our_reference(): void
@@ -202,7 +205,7 @@ class ContractSigningTest extends TestCase
         [, $token] = $this->createLink();
         $this->post(route('signing.sign', $token), $this->signPayload());
 
-        $expected = 'attachment; filename=Premier-Sky-Contract-12-2026-01-signed.pdf';
+        $expected = 'attachment; filename=Premier-Sky-Contract-K7QX-C-signed.pdf';
 
         foreach ([
             $this->get(route('signing.signed-pdf', $token)),
@@ -285,7 +288,7 @@ class ContractSigningTest extends TestCase
             ->assertSee('<a class="sg-button sg-button-primary" href="'.route('signing.signed-pdf', $token).'" download>', false)
             ->assertSee('Download signed contract')
             // Nothing else about the contract.
-            ->assertDontSee('12-2026/01')
+            ->assertDontSee('K7QX-C')
             ->assertDontSee('Acme Holdings')
             ->assertDontSee('Jane Smith')
             ->assertDontSee('sign-form');
@@ -293,7 +296,7 @@ class ContractSigningTest extends TestCase
         $this->get(route('signing.signed-pdf', $token))
             ->assertOk()
             ->assertHeader('Content-Type', 'application/pdf')
-            ->assertHeader('Content-Disposition', 'attachment; filename=Premier-Sky-Contract-12-2026-01-signed.pdf');
+            ->assertHeader('Content-Disposition', 'attachment; filename=Premier-Sky-Contract-K7QX-C-signed.pdf');
         // The unsigned PDF is gone from the moment it is signed.
         $this->get(route('signing.pdf', $token))->assertNotFound();
     }
@@ -313,7 +316,7 @@ class ContractSigningTest extends TestCase
             ->assertSee('office@premiersky.ro')
             ->assertSee('+40 721 974 756')
             ->assertSee('+40 765 020 533')
-            ->assertDontSee('12-2026/01')
+            ->assertDontSee('K7QX-C')
             ->assertDontSee('Acme Holdings')
             ->assertDontSee('Jane Smith')
             ->assertDontSee(route('signing.signed-pdf', $token), false);

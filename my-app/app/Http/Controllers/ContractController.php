@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Controllers\Concerns\RetriesOnReferenceCollision;
 use App\Models\Airport;
 use App\Models\AircraftSpeedReference;
 use App\Models\Contract;
@@ -10,10 +9,11 @@ use App\Models\ContractLeg;
 use App\Services\ContractDocument;
 use App\Services\ContractSigningService;
 use App\Services\FlightCalculator;
-use App\Services\SequentialReferenceGenerator;
 use App\Support\PdfResponse;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
+use App\Models\QuoteRequest;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -25,24 +25,37 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class ContractController extends Controller
 {
-    use RetriesOnReferenceCollision;
-
     public function __construct(
         private readonly FlightCalculator $calculator,
         private readonly ContractSigningService $signing,
     ) {}
 
     /**
-     * Display a listing of the resource.
+     * The Contracts list: newest first, 25 per page, searchable by our
+     * reference / Trip ID ("K7QX", "k7qx-c"), the old contract number,
+     * the client and the trip's Avinode ID. The search stays in the URL.
      */
-    public function index(): Response
+    public function index(Request $request): Response
     {
         $this->signing->expireStale();
 
+        $search = trim((string) $request->query('search', ''));
+
         $contracts = Contract::query()
             ->with(['client', 'legs.departureAirport', 'legs.arrivalAirport'])
+            ->when($search !== '', function (Builder $query) use ($search) {
+                $like = '%'.addcslashes($search, '%_\\').'%';
+
+                $query->where(fn (Builder $q) => $q
+                    ->where('reference', 'like', $like)
+                    ->orWhere('reference_number', 'like', $like)
+                    ->orWhereHas('client', fn (Builder $c) => $c->where('company_name', 'like', $like))
+                    ->orWhereHas('trip', fn (Builder $t) => $t->where('avinode_trip_id', 'like', $like)));
+            })
+            ->latest('created_at')
             ->latest('id')
-            ->paginate(25);
+            ->paginate(25)
+            ->withQueryString();
 
         return Inertia::render('Contracts/Index', [
             'contracts' => $contracts->through(function (Contract $contract) {
@@ -51,16 +64,19 @@ class ContractController extends Controller
 
                 return [
                     'id' => $contract->id,
-                    'reference_number' => $contract->reference_number,
+                    // Ours ("K7QX-C"), or the old number before trips existed.
+                    'reference' => $contract->displayReference(),
                     'client_name' => $contract->client->company_name ?? 'Untitled client',
                     'status' => $contract->status,
                     'signature_status' => $contract->signature_status,
+                    'can_delete' => ! $contract->isLocked(),
                     'flight_date' => $firstLeg?->flight_date?->format('Y-m-d'),
                     'departure_icao' => $firstLeg?->departureAirport?->icao_code,
                     'arrival_icao' => $lastLeg?->arrivalAirport?->icao_code,
                     'extra_legs' => max($contract->legs->count() - 1, 0),
                 ];
             }),
+            'filters' => ['search' => $search],
         ]);
     }
 
@@ -79,21 +95,19 @@ class ContractController extends Controller
     {
         $data = $this->validated($request);
 
-        $this->retryOnReferenceCollision(function () use ($data) {
-            DB::transaction(function () use ($data) {
-                $contract = Contract::create([
-                    'client_id' => $data['client_id'],
-                    'aircraft_speed_reference_id' => $data['aircraft_speed_reference_id'],
-                    'reference_number' => $this->nextReferenceNumber(),
-                    'price' => $data['price'],
-                    'currency' => $data['currency'],
-                    'vat_percentage' => $data['vat_percentage'],
-                    'special_information' => $data['special_information'] ?? null,
-                    'cancellation_policy' => $data['cancellation_policy'] ?? null,
-                ]);
+        // Created directly, so it starts its own trip ("K7QX-C") — see Contract.
+        DB::transaction(function () use ($data) {
+            $contract = Contract::create([
+                'client_id' => $data['client_id'],
+                'aircraft_speed_reference_id' => $data['aircraft_speed_reference_id'],
+                'price' => $data['price'],
+                'currency' => $data['currency'],
+                'vat_percentage' => $data['vat_percentage'],
+                'special_information' => $data['special_information'] ?? null,
+                'cancellation_policy' => $data['cancellation_policy'] ?? null,
+            ]);
 
-                $this->saveLegs($contract, $data['legs']);
-            });
+            $this->saveLegs($contract, $data['legs']);
         });
 
         return Redirect::route('contracts.index')->with('success', 'Contract created.');
@@ -114,9 +128,15 @@ class ContractController extends Controller
             // comment for why this landing page, specifically, is the
             // review step for a best-effort-matched draft.
             'status' => session('status'),
+            // The quote(s) of the same trip, linked from the contract page.
+            'tripQuotes' => $contract->trip_id === null ? [] : QuoteRequest::where('trip_id', $contract->trip_id)
+                ->orderBy('version')
+                ->get(['id', 'reference'])
+                ->map(fn (QuoteRequest $quote) => ['id' => $quote->id, 'reference' => $quote->reference])
+                ->all(),
             'contract' => [
                 'id' => $contract->id,
-                'reference_number' => $contract->reference_number,
+                'reference' => $contract->displayReference(),
                 'client_id' => $contract->client_id,
                 'aircraft_speed_reference_id' => $contract->aircraft_speed_reference_id,
                 'price' => $contract->price,
@@ -185,8 +205,9 @@ class ContractController extends Controller
      */
     public function destroy(Contract $contract): RedirectResponse
     {
+        // Signed: never deletable, whichever way the request arrives.
         if ($contract->isLocked()) {
-            return Redirect::route('contracts.index')->with('error', 'Signed contracts cannot be deleted.');
+            return Redirect::route('contracts.index')->with('error', "{$contract->displayReference()} is signed and can't be deleted.");
         }
 
         $contract->delete();
@@ -211,7 +232,7 @@ class ContractController extends Controller
 
         $pdf = Pdf::loadView('contracts.pdf', ['doc' => ContractDocument::fromContract($contract)]);
 
-        return PdfResponse::make($pdf->output(), PdfResponse::filename('Contract', $contract->reference_number));
+        return PdfResponse::make($pdf->output(), PdfResponse::filename('Contract', $contract->displayReference()));
     }
 
     /**
@@ -300,20 +321,6 @@ class ContractController extends Controller
                 'arrival_datetime' => $result->arrivalLocal->format('Y-m-d H:i:s'),
             ]);
         }
-    }
-
-    /**
-     * Auto-generate the next contract reference number as "MM-YYYY/NN",
-     * where NN restarts from 01 each calendar month.
-     *
-     * See SequentialReferenceGenerator for why this is a max-suffix
-     * lookup rather than a row count, and retryOnReferenceCollision() at
-     * this method's call site for how a same-instant collision with
-     * another request is handled.
-     */
-    private function nextReferenceNumber(): string
-    {
-        return SequentialReferenceGenerator::next(Contract::class, 'reference_number');
     }
 
     /**

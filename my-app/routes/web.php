@@ -70,6 +70,7 @@ Route::middleware('auth')->group(function () {
     Route::resource('tails', TailController::class)->except('show');
 
     Route::get('quotes', [QuoteController::class, 'index'])->name('quotes.index');
+    Route::get('quotes/{quoteRequest}', [QuoteController::class, 'show'])->name('quotes.show');
     Route::post('quote-requests/{quoteRequest}/offers', [QuoteOfferController::class, 'store'])->name('quote-requests.offers.store');
     Route::patch('quote-offers/{quoteOffer}', [QuoteOfferController::class, 'update'])->name('quote-offers.update');
     Route::get('quote-offers/{quoteOffer}/photo-options', [QuoteOfferController::class, 'photoOptions'])->name('quote-offers.photo-options');
@@ -77,7 +78,6 @@ Route::middleware('auth')->group(function () {
     Route::post('quote-requests', [QuoteRequestController::class, 'store'])->name('quote-requests.store');
     Route::get('quote-requests/{quoteRequest}/schedule', [QuoteRequestController::class, 'editSchedule'])->name('quote-requests.schedule.edit');
     Route::put('quote-requests/{quoteRequest}/schedule', [QuoteRequestController::class, 'updateSchedule'])->name('quote-requests.schedule.update');
-    Route::delete('quotes/history', [QuoteRequestController::class, 'clearHistory'])->name('quote-requests.clear-history');
     Route::patch('quote-requests/{quoteRequest}', [QuoteRequestController::class, 'update'])->name('quote-requests.update');
     Route::delete('quote-requests/{quoteRequest}', [QuoteRequestController::class, 'destroy'])->name('quote-requests.destroy');
     Route::get('quote-requests/{quoteRequest}/pdf', [QuoteRequestController::class, 'pdf'])->name('quote-requests.pdf');

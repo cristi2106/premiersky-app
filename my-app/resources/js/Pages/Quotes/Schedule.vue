@@ -125,7 +125,7 @@ const submit = () => {
 
             <div class="flex items-center justify-end gap-4">
                 <Link
-                    :href="route('quotes.index', { quote_request_id: quoteRequest.id })"
+                    :href="route('quotes.show', quoteRequest.id)"
                     class="text-sm font-medium text-gray-600 hover:text-gray-900"
                 >
                     Cancel

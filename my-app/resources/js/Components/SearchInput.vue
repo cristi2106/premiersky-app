@@ -8,6 +8,11 @@ defineProps({
         type: String,
         default: 'Search…',
     },
+    // Put on the <input> itself, so a <label for> can point at it.
+    id: {
+        type: String,
+        default: undefined,
+    },
 });
 
 defineEmits(['update:modelValue']);
@@ -29,6 +34,7 @@ defineEmits(['update:modelValue']);
             />
         </svg>
         <input
+            :id="id"
             type="text"
             :value="modelValue"
             :placeholder="placeholder"

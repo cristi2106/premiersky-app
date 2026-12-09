@@ -26,7 +26,11 @@ class ContractDocument
         return [
             'version' => self::VERSION,
             'contract_id' => $contract->id,
-            'reference_number' => $contract->reference_number,
+            // The reference shown on the PDF, signing page, email and file
+            // name: ours ("K7QX-C"), or the old contract number for a
+            // contract from before trips existed. Kept under this key so
+            // snapshots already frozen for signing still read the same.
+            'reference_number' => $contract->displayReference(),
             'generated_at' => now()->utc()->toIso8601String(),
             'client' => [
                 'name' => $contract->client->company_name ?? 'Untitled client',
